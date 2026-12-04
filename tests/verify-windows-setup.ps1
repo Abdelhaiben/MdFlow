@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Compact,
-    [Parameter(Mandatory)][string]$Full
+    [Parameter(Mandatory)][string]$Full,
+    [switch]$OnlineOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +45,11 @@ function Remove-RunnerRuntime {
             throw 'The WebView2 maintenance program does not have a valid Microsoft signature.'
         }
         $arguments = @('--uninstall', '--msedgewebview', '--force-uninstall') + $registration.Scope
-        $process = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+        $process = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        if (!$process.WaitForExit(60000)) {
+            $process.Kill($true)
+            throw 'WebView2 maintenance timed out.'
+        }
         if ($process.ExitCode -notin 0, 19 -or (Test-Path -LiteralPath (Join-Path $registration.Root "$version\msedgewebview2.exe"))) {
             throw "WebView2 maintenance did not remove version $version. Exit $($process.ExitCode)."
         }
@@ -53,6 +58,7 @@ function Remove-RunnerRuntime {
 }
 
 function Test-Setup($Installer, $Case, $ExpectedExit, $ExpectedLog) {
+    Write-Output "Running $Case."
     $log = Join-Path $env:RUNNER_TEMP "$Case.log"
     $arguments = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installPath`"", "/LOG=`"$log`""
     $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Installer).Path -ArgumentList $arguments -WindowStyle Hidden -PassThru
@@ -69,9 +75,18 @@ function Test-Setup($Installer, $Case, $ExpectedExit, $ExpectedLog) {
 }
 
 Remove-RunnerRuntime
-$rule = "QuillLatch offline test $([guid]::NewGuid())"
-New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -RemoteAddress Internet | Out-Null
+Test-Setup $Compact 'compact-online-without-runtime' 0 'using the Microsoft Evergreen Bootstrapper'
+if (!(Test-Path -LiteralPath $app) -or !(Test-Runtime)) { throw 'Compact setup did not install the app and runtime.' }
+if ($OnlineOnly) { return }
+
+Remove-RunnerRuntime
+$installPath = Join-Path $env:RUNNER_TEMP 'QuillLatch-offline-install-test'
+$app = Join-Path $installPath 'QuillLatch.exe'
+$adapters = @(Get-NetAdapter | Where-Object Status -eq 'Up')
+if (!$adapters) { throw 'No active network adapter to disconnect for offline testing.' }
+Write-Output 'Disconnecting the test VM for the offline cases.'
 try {
+    $adapters | Disable-NetAdapter -Confirm:$false
     Test-Setup $Compact 'compact-offline-without-runtime' 7 'Connect to the internet and run Compact setup again'
     if ((Test-Path -LiteralPath $app) -or (Test-Runtime)) { throw 'Failed setup must leave the app and runtime uninstalled.' }
 
@@ -80,9 +95,5 @@ try {
 
     Test-Setup $Compact 'compact-offline-with-runtime' 0 'Microsoft Edge WebView2 Runtime is already installed.'
 } finally {
-    Remove-NetFirewallRule -Name $rule
+    $adapters | Enable-NetAdapter -Confirm:$false
 }
-Remove-RunnerRuntime
-if (Test-Runtime) { throw 'WebView2 was restored before the online test.' }
-Test-Setup $Compact 'compact-online-without-runtime' 0 'using the Microsoft Evergreen Bootstrapper'
-if (!(Test-Path -LiteralPath $app) -or !(Test-Runtime)) { throw 'Compact setup did not install the app and runtime.' }

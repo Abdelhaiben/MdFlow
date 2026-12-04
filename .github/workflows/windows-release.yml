@@ -8,6 +8,10 @@ on:
       tag:
         description: Draft release tag to verify
         required: true
+      online_only:
+        description: Run only the clean-machine online check
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -89,6 +93,8 @@ jobs:
         timeout-minutes: 12
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          ONLINE_ONLY: ${{ inputs.online_only }}
         run: |
           $version = $env:RELEASE_TAG.Substring(1)
-          ./tests/verify-windows-setup.ps1 -Compact "dist/QuillLatch-Setup-Compact-$version-win-x64.exe" -Full "dist/QuillLatch-Setup-$version-win-x64.exe"
+          ./tests/verify-windows-setup.ps1 -Compact "dist/QuillLatch-Setup-Compact-$version-win-x64.exe" `
+            -Full "dist/QuillLatch-Setup-$version-win-x64.exe" -OnlineOnly:($env:ONLINE_ONLY -eq 'true')
