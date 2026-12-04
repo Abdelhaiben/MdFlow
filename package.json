@@ -1,6 +1,6 @@
 {
   "name": "mdflow",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "private": true,
   "scripts": {
     "build": "esbuild app/web/editor.js --bundle --format=iife --target=chrome109,firefox115,safari16 --minify --legal-comments=inline --outfile=app/web/editor.bundle.js && node scripts/build-assets.mjs",

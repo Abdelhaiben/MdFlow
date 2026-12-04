@@ -2,7 +2,7 @@
 
 Turn Markdown from ChatGPT into an editable Word document. MdFlow gives you a live preview, a Word editor for final touches, and PDF export. Your documents stay on your device.
 
-[**Download for Windows**](https://github.com/Abdelhaiben/QuillLatch/releases/latest)
+[**Download for Windows**](https://github.com/Abdelhaiben/MdFlow/releases/latest)
 
 ![MdFlow showing Markdown and a live Word preview](.github/assets/workspace.png)
 
@@ -59,7 +59,9 @@ The desktop and portable editions each keep their own workspace. Desktop drafts 
 
 MdFlow checks for a stable update when it opens. Choose **Update now** to download and apply the update, or **Later** to continue working. The portable edition downloads the new ZIP for you to extract. Use **Settings → Updates** to check manually or adjust that preference.
 
-QuillLatch 2.5.2 users can follow their existing update notice to install MdFlow once. That upgrade keeps saved drafts, templates, and preferences. Direct updates are available from MdFlow onward.
+QuillLatch 2.5.2 users can follow their existing update notice to install MdFlow. The upgrade keeps saved drafts, templates, and preferences.
+
+If you’re using MdFlow 2.6.0, [download and install 2.6.1 once](https://github.com/Abdelhaiben/MdFlow/releases/tag/v2.6.1). It reconnects updates after the repository rename and keeps your saved work.
 
 ## Run from source
 

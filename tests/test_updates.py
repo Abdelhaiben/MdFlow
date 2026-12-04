@@ -5,15 +5,17 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
-from app.updates import REPOSITORY, UpdateChecker, UpdateRedirect, download_update, release_result
+from app.updates import UpdateChecker, UpdateRedirect, download_update, release_result
 
 
-def release(tag="v2.10.0", portable=False):
+def release(tag="v2.10.0", portable=False, repository="MdFlow"):
     version = tag[1:]
+    root = f"https://github.com/Abdelhaiben/{repository}"
     filename = f"MdFlow-Portable-{version}-win-x64.zip" if portable else f"MdFlow-Setup-Compact-{version}-win-x64.exe"
     return {"tag_name": tag, "draft": False, "prerelease": False,
+            "html_url": f"{root}/releases/tag/{tag}",
             "assets": [{"name": filename, "state": "uploaded", "size": 3,
-                        "browser_download_url": f"https://github.com/{REPOSITORY}/releases/download/{tag}/{filename}",
+                        "browser_download_url": f"{root}/releases/download/{tag}/{filename}",
                         "digest": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}
 
 
@@ -41,6 +43,16 @@ class ReleaseResultTests(unittest.TestCase):
         for candidate in cases:
             with self.subTest(candidate=candidate), self.assertRaises(ValueError):
                 release_result(candidate, "2.9.0", portable=False)
+
+    def test_accepts_canonical_links_from_the_renamed_repository(self):
+        for name in ("QuillLatch", "MdFlow"):
+            source = release(repository=name)
+            result = release_result(source, "2.9.0", portable=False)
+            self.assertEqual(result["url"], source["assets"][0]["browser_download_url"])
+        for wrong in ("https://github.com/another-owner/MdFlow/releases/tag/v2.10.0",
+                      "https://github.com/Abdelhaiben/MdFlow/releases/tag/v2.11.0"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                release_result(dict(release(), html_url=wrong), "2.9.0", portable=False)
 
     @patch("app.updates.fetch_release", side_effect=URLError("offline"))
     def test_offline_checks_fail_quietly_and_share_the_short_cache(self, fetch):

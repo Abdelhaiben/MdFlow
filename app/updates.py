@@ -12,8 +12,9 @@ from time import monotonic
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-REPOSITORY = "Abdelhaiben/QuillLatch"
-RELEASE_ENDPOINT = f"repos/{REPOSITORY}/releases/latest"
+# GitHub's repository ID stays the same when the public address changes.
+RELEASE_ENDPOINT = "repositories/1482961260/releases/latest"
+RELEASE_URL = re.compile(r"(https://github\.com/Abdelhaiben/[A-Za-z0-9_.-]+)/releases/tag/(v[0-9.]+)")
 VERSION = re.compile(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 MAX_RESPONSE = 1024 * 1024
@@ -43,8 +44,12 @@ def release_result(release, installed_version, portable):
     if tuple(map(int, version.split("."))) <= tuple(map(int, installed_version.split("."))):
         return {"status": "current"}
 
+    release_url = release.get("html_url")
+    repository = RELEASE_URL.fullmatch(release_url) if isinstance(release_url, str) else None
+    if not repository or repository[2] != tag:
+        raise ValueError("The release page does not match the GitHub update feed.")
     filename = f"MdFlow-Portable-{version}-win-x64.zip" if portable else f"MdFlow-Setup-Compact-{version}-win-x64.exe"
-    url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{filename}"
+    url = f"{repository[1]}/releases/download/{tag}/{filename}"
     assets = release.get("assets")
     if isinstance(assets, list):
         for asset in assets:
