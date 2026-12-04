@@ -4,11 +4,13 @@ from io import BytesIO
 import re
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
+from export_options import LOGO_LIMIT, decode_raster
 
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 MARGINS = ("top", "right", "bottom", "left")
+TABLE_STYLES = ("default", "striped", "accent")
 BASE = {"heading": "Calibri", "body": "Calibri", "headingSize": 24, "bodySize": 11,
         "accent": "#184688", "spacing": 1.15, **dict.fromkeys(MARGINS, 1)}
 PRESETS = {
@@ -36,6 +38,22 @@ def validate_profile(profile):
         if not minimum <= value <= maximum:
             raise ValueError("Choose valid font sizes, line spacing, and margins.")
         fields[key] = round(value, 2)
+    for key in ("header", "footer"):
+        value = profile.get(key, "")
+        if not isinstance(value, str) or len(value) > 100 or any(not character.isprintable() for character in value):
+            raise ValueError("Use a single line of up to 100 characters for the header and footer.")
+        fields[key] = value
+    table_style = profile.get("tableStyle", "default")
+    if table_style not in TABLE_STYLES:
+        raise ValueError("Choose a valid table style.")
+    fields["tableStyle"] = table_style
+    if not isinstance(profile.get("pageNumbers", False), bool):
+        raise ValueError("Choose whether to show page numbers.")
+    fields["pageNumbers"] = profile.get("pageNumbers", False)
+    logo = profile.get("logo", "")
+    if logo != "":
+        decode_raster(logo, LOGO_LIMIT)
+    fields["logo"] = logo
     return fields
 
 

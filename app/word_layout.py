@@ -5,6 +5,7 @@ import re
 from xml.dom import minidom
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
+from export_options import LOGO_LIMIT, decode_raster
 from template_profiles import MARGINS
 
 
@@ -18,6 +19,7 @@ PARAGRAPH = re.compile(r"^MdWordP-(default|left|center|right|justify)-(default|1
 HEADING_STYLES = re.compile(r"(?:Heading[1-9]|Title|Subtitle|TOCHeading)(?:Char)?")
 ALERT_COLORS = {"note": ("315AA0", "EFF5FD"), "tip": ("2C7651", "EDF7F0"),
                 "important": ("65529A", "F2EFFA"), "warning": ("8A671E", "FFF7E8"), "caution": ("A24540", "FCEFEE")}
+TABLE_ACCENTS = {"business": "19375A", "academic": "202020", "classic": "333333", "minimal": "222222"}
 
 
 def word_child(parent, name, attributes=None, before=None):
@@ -45,7 +47,9 @@ def style_properties(styles):
             props = first_child(style, "pPr") or word_child(style, "pPr", before=first_child(style, "rPr"))
             borders = word_child(props, "pBdr")
             word_child(borders, "left", {"val": "single", "sz": "18", "space": "8", "color": color})
+            word_child(borders, "between", {"val": "nil"})
             word_child(props, "shd", {"val": "clear", "fill": fill})
+            attributes(props, "spacing", {"before": 65, "after": 65})
             word_child(props, "ind", {"left": "160", "right": "160"})
             touched = True
             continue
@@ -161,6 +165,24 @@ def attributes(parent, tag, values):
     return child
 
 
+def color_table(doc, style, accent):
+    header_fill = "E4EBF2" if style == "striped" else "".join(
+        f"{round(255 * .86 + int(accent[index:index + 2], 16) * .14):02X}" for index in (0, 2, 4))
+    for table in doc.getElementsByTagNameNS(W, "tbl"):
+        body_row = 0
+        for row in (child for child in table.childNodes if child.namespaceURI == W and child.localName == "tr"):
+            row_props = first_child(row, "trPr")
+            heading = row_props is not None and first_child(row_props, "tblHeader") is not None
+            if not heading:
+                body_row += 1
+            fill = header_fill if heading else "F3F6FA" if style == "striped" and body_row % 2 == 0 else "FFFFFF"
+            for cell in (child for child in row.childNodes if child.namespaceURI == W and child.localName == "tc"):
+                props = first_child(cell, "tcPr") or word_child(cell, "tcPr", before=cell.firstChild)
+                if first_child(props, "shd") is None:
+                    word_child(props, "shd", {"val": "clear", "fill": fill}, before=next(
+                        (child for child in props.childNodes if child.localName in {"noWrap", "tcMar", "textDirection", "tcFitText", "vAlign"}), None))
+
+
 def apply_profile(styles, profile):
     for style in styles.getElementsByTagNameNS(W, "style"):
         identifier = style.getAttributeNS(W, "styleId")
@@ -187,10 +209,27 @@ def apply_profile(styles, profile):
             attributes(props, name, {"val": round(size*2)})
 
 
+def logo_drawing(width, height, max_height, drawing_id):
+    scale = min(1.2 * 914400 / width, max_height * 914400 / height)
+    cx, cy = round(width * scale), round(height * scale)
+    return (
+        f'<w:r><w:drawing><wp:inline xmlns:wp="{WP}" xmlns:r="{R}" '
+        f'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="{PIC}">'
+        f'<wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{drawing_id}" name="Header logo" descr="Header logo"/>'
+        f'<a:graphic><a:graphicData uri="{PIC}"><pic:pic>'
+        '<pic:nvPicPr><pic:cNvPr id="0" name="Header logo"/><pic:cNvPicPr/></pic:nvPicPr>'
+        '<pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+        f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+        '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>'
+    )
+
+
 def word_page_parts(package, number_pages, header, footer, paper, orientation, profile):
     doc = minidom.parseString(package.read("word/document.xml"))
     sections = doc.getElementsByTagNameNS(W, "sectPr")
     changes = {}
+    logo = profile.get("logo") if profile else ""
     for section in sections:
         if paper:
             width, height = (11906, 16838) if paper == "A4" else (12240, 15840)
@@ -208,12 +247,15 @@ def word_page_parts(package, number_pages, header, footer, paper, orientation, p
                 margin = word_child(section, "pgMar", before=first_child(section, "cols"))
             for key in MARGINS:
                 margin.setAttributeNS(W, f"w:{key}", str(round(profile[key]*1440)))
-    if header or footer or number_pages:
+            if logo:
+                margin.setAttributeNS(W, "w:header", str(round(min(.18, profile["top"] * .2) * 1440)))
+    if header or footer or number_pages or logo:
         relationships = minidom.parseString(package.read("word/_rels/document.xml.rels"))
         types = minidom.parseString(package.read("[Content_Types].xml"))
         used = {node.getAttribute("Id") for node in relationships.getElementsByTagNameNS(REL, "Relationship")}
         for kind, root, text, page in (("header", "hdr", header, False), ("footer", "ftr", footer, number_pages)):
-            if not text and not page:
+            has_logo = bool(logo and kind == "header")
+            if not text and not page and not has_logo:
                 continue
             number = 1
             while f"rIdMdWord{kind}{number}" in used or f"word/mdword-{kind}-{number}.xml" in package.namelist():
@@ -239,22 +281,47 @@ def word_page_parts(package, number_pages, header, footer, paper, orientation, p
             runs = f'<w:r><w:t xml:space="preserve">{escape(text)}{" · " if page else ""}</w:t></w:r>' if text else ""
             if page:
                 runs += '<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>'
-            changes[f"word/{filename}"] = (f'<w:{root} xmlns:w="{W}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
-                                            f'{runs}</w:p></w:{root}>').encode()
+            paragraph = '<w:jc w:val="center"/>'
+            if has_logo:
+                data, media_type, width, height = decode_raster(logo, LOGO_LIMIT)
+                media = f'mdword-header-logo-{number}.{"jpg" if media_type == "jpeg" else "png"}'
+                override = types.createElementNS(CT, "Override")
+                override.setAttribute("PartName", f"/word/media/{media}")
+                override.setAttribute("ContentType", f"image/{media_type}")
+                types.documentElement.appendChild(override)
+                changes[f"word/media/{media}"] = data
+                changes[f"word/_rels/{filename}.rels"] = (
+                    f'<Relationships xmlns="{REL}"><Relationship Id="rIdLogo" Type="{R}/image" '
+                    f'Target="media/{media}"/></Relationships>').encode()
+                last_id = max((int(node.getAttribute("id")) for node in doc.getElementsByTagNameNS(WP, "docPr")
+                               if node.getAttribute("id").isdigit()), default=0)
+                runs = logo_drawing(width, height, min(.33, profile["top"] * .72), last_id + 1) + (
+                    '<w:r><w:tab/></w:r>' + runs if text else "")
+                paper_width = 11906 if paper == "A4" else 12240
+                if orientation == "landscape":
+                    paper_width = 16838 if paper == "A4" else 15840
+                center = round((paper_width - (profile["left"] + profile["right"]) * 1440) / 2)
+                paragraph = f'<w:tabs><w:tab w:val="center" w:pos="{center}"/></w:tabs><w:jc w:val="left"/>'
+            changes[f"word/{filename}"] = (
+                f'<w:{root} xmlns:w="{W}"><w:p><w:pPr>{paragraph}</w:pPr>{runs}</w:p></w:{root}>').encode()
         changes["word/_rels/document.xml.rels"] = relationships.toxml("utf-8")
         changes["[Content_Types].xml"] = types.toxml("utf-8")
     changes["word/document.xml"] = doc.toxml("utf-8")
     return changes
 
 
-def format_word_document(content, number_pages=False, *, neutral=False, header="", footer="", paper=None, orientation="portrait", profile=None):
+def format_word_document(content, number_pages=False, *, neutral=False, header="", footer="", paper=None,
+                         orientation="portrait", profile=None, table_style="default", template=None):
     with ZipFile(BytesIO(content)) as original:
         changes = word_page_parts(original, number_pages, header, footer, paper, orientation, profile) if any((number_pages, header, footer, paper, profile)) else {}
         document_xml = changes.get("word/document.xml") or original.read("word/document.xml")
-        if any(marker in document_xml for marker in (b'MdWordFigure:', b'MdWordCell:')):
+        if table_style != "default" or any(marker in document_xml for marker in (b'MdWordFigure:', b'MdWordCell:')):
             doc = minidom.parseString(document_xml)
             align_figures(doc)
             format_cells(doc)
+            if table_style != "default":
+                accent = profile["accent"][1:] if profile else TABLE_ACCENTS.get(template, "184688")
+                color_table(doc, table_style, accent)
             changes["word/document.xml"] = doc.toxml("utf-8")
         style_xml = original.read("word/styles.xml")
         if neutral or profile or any(marker in style_xml for marker in (b"MdWordP-", b"MdWordInk-", b"MdWordAlert-")):

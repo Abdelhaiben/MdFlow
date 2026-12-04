@@ -24,8 +24,8 @@ from xml.etree import ElementTree
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as DecompressionError
 
-from export_options import IMAGE_URI, PdfUnavailable, collect_images, document_html, pdf_browser, render_pdf, rich_images
-from template_profiles import MARGINS, PRESETS, extract_profile, validate_profile
+from export_options import IMAGE_URI, LOGO_LIMIT, PdfUnavailable, collect_images, document_html, pdf_browser, render_pdf, rich_images
+from template_profiles import MARGINS, PRESETS, TABLE_STYLES, extract_profile, validate_profile
 from updates import UpdateChecker
 from word_conversion import WORD_OUTPUTS, WordConversionError, convert_with_word, self_contained_word, word_renderer
 from word_layout import format_word_document
@@ -40,7 +40,7 @@ DEFAULT_PORT = 18765
 APP_ID = "markdown-to-word"
 APP_NAME = "QuillLatch"
 APP_VERSION = json.loads(MANIFEST.read_text(encoding="utf-8"))["version"]
-APP_PROTOCOL = 10
+APP_PROTOCOL = 11
 MARKDOWN_LIMIT = 2 * 1024 * 1024
 RICH_LIMIT = 22 * 1024 * 1024
 REQUEST_LIMIT = 32 * 1024 * 1024
@@ -151,7 +151,8 @@ def export_document(payload, document, input_format, template, server, format_na
     if format_name == "markdown" and input_format == MARKDOWN_FORMAT and not payload.get("embeddedImages") and not payload.get("headings"):
         return document.encode("utf-8")
     profile = validate_profile(payload["profile"]) if "profile" in payload else PRESETS.get(template)
-    raw_header, raw_footer = payload.get("header", ""), payload.get("footer", "")
+    layout = profile or {}
+    raw_header, raw_footer = (payload.get(key, layout.get(key, "")) for key in ("header", "footer"))
     header, footer = ("".join(c for c in value[:100] if c.isprintable()) if isinstance(value, str) else ""
                       for value in (raw_header, raw_footer))
     requested_paper = payload.get("paper")
@@ -160,7 +161,10 @@ def export_document(payload, document, input_format, template, server, format_na
         raise ValueError("Choose Letter or A4 paper.")
     if requested_orientation not in ("portrait", "landscape"):
         raise ValueError("Choose a paper orientation.")
-    numbered = payload.get("pageNumbers") in (True, "1")
+    numbered = payload.get("pageNumbers", layout.get("pageNumbers")) in (True, "1")
+    table_style = payload.get("tableStyle", layout.get("tableStyle", "default"))
+    if table_style not in TABLE_STYLES:
+        raise ValueError("Choose a valid table style.")
     margins = [profile[key] for key in MARGINS] if profile else None
     if "margin" in payload:
         try:
@@ -187,7 +191,8 @@ def export_document(payload, document, input_format, template, server, format_na
                      headings=payload.get("headings", "atx"))
     if format_name == "docx":
         return format_word_document(result, numbered, neutral=template == "none", profile=profile,
-                                    paper=requested_paper, orientation=requested_orientation, header=header, footer=footer)
+                                    paper=requested_paper, orientation=requested_orientation, header=header, footer=footer,
+                                    table_style=table_style, template=template)
     if format_name == "markdown-zip":
         embedded, more_files = collect_images(markdown_images(result.decode("utf-8")))
         for uri, image in embedded.items():
@@ -209,9 +214,10 @@ def export_document(payload, document, input_format, template, server, format_na
         if format_name == "pdf":
             paper = requested_paper or "Letter"
             html = document_html(result, title[:160], template, paper, requested_orientation,
-                                 page_numbers=numbered, margins=margins, profile=profile, header=header, footer=footer)
+                                 page_numbers=numbered, margins=margins, profile=profile, header=header, footer=footer,
+                                 table_style=table_style)
             return render_pdf(html, server.pdf_browser)
-        return document_html(result, title[:160], template, profile=profile)
+        return document_html(result, title[:160], template, profile=profile, table_style=table_style)
     return result
 
 
@@ -494,8 +500,9 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= (WORD_LIMIT if importing else 8192):
-                raise ValueError("Choose a reference document up to 10 MB.")
+            if not 0 < length <= (WORD_LIMIT if importing else (LOGO_LIMIT * 4 // 3) + 8192):
+                raise ValueError("Choose a reference document up to 10 MB." if importing else
+                                 "Choose template settings with a logo up to 1 MB.")
             data = self.rfile.read(length)
             if importing:
                 check_word_package(data)

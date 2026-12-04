@@ -12,6 +12,8 @@ Turn Markdown from ChatGPT into an editable Word document. QuillLatch gives you 
 2. Copy it into **Markdown** in QuillLatch. Check the preview, then choose a template or **No template**.
 3. Choose **Export → Word** to save a `.docx`. Use **Open in Word editor** if you’d like to revise the formatted document first.
 
+**Paste from AI** lets you review suggested cleanup before inserting text. It can remove common chat greetings and sign-offs and convert LaTeX delimiters into editable Word equations. Pick a table style in the preview, or save a template with your logo, header, footer, and page numbers for recurring documents.
+
 <details>
 <summary>Try it with a meeting recap</summary>
 

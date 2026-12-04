@@ -136,6 +136,7 @@
         <div class="pane-header">
           <h2 id="source-title"><span class="pane-icon"><svg class="icon"><use href="#i-code"></use></svg></span>Markdown</h2>
           <div class="pane-actions">
+            <button type="button" class="button button-outline" id="paste-ai">Paste from AI</button>
             <button type="button" class="button button-quiet" id="clean-markdown">Clean Markdown</button>
             <button type="button" class="button button-quiet" id="clear">Clear</button>
           </div>
@@ -180,6 +181,10 @@
               <option value="minimal">Minimal</option>
               <option value="none">No template</option>
             </select>
+          </div>
+          <div class="template-field">
+            <label for="markdown-table-style">Table style</label>
+            <select id="markdown-table-style"><option value="">Use template</option><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select>
           </div>
           <button type="button" class="button button-quiet" id="outline-toggle" aria-controls="outline" aria-expanded="false">
             <svg class="icon"><use href="#i-outline"></use></svg>Outline
@@ -230,6 +235,7 @@
               <label>Orientation <select id="word-orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
               <label>Running header <input type="text" id="word-header" maxlength="100"></label>
               <label>Running footer <input type="text" id="word-footer" maxlength="100"></label>
+              <label>Table style <select id="word-table-style"><option value="">Use template</option><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select></label>
             </div>
           </details>
         </div>
@@ -384,6 +390,20 @@
     <div class="settings-header"><h2 id="review-title">Review changes</h2><button type="button" class="button icon-button" id="review-close" aria-label="Close review">×</button></div>
     <div class="drawer-content"><p id="review-status" class="status" role="status"></p><pre id="review-diff" class="draft-preview" tabindex="0" aria-label="Changes"></pre><button type="button" class="button button-primary" id="review-apply">Apply changes</button></div>
   </dialog>
+  <dialog id="paste-ai-dialog" class="settings-dialog review-dialog" aria-labelledby="paste-ai-title">
+    <div class="settings-header"><h2 id="paste-ai-title">Paste from AI</h2></div>
+    <div class="drawer-content paste-ai-content">
+      <label for="paste-ai-source">Clipboard text</label>
+      <textarea id="paste-ai-source" rows="5" spellcheck="false" placeholder="Paste a Markdown response here"></textarea>
+      <p id="paste-ai-status" class="status" role="status"></p>
+      <pre id="paste-ai-diff" class="draft-preview" tabindex="0" aria-label="Suggested changes" hidden></pre>
+      <div class="work-actions">
+        <button type="button" class="button button-quiet" data-close="paste-ai-dialog">Cancel</button>
+        <button type="button" class="button button-outline" id="paste-ai-original" disabled>Insert original</button>
+        <button type="button" class="button button-primary" id="paste-ai-cleaned" disabled>Insert cleaned</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="template-dialog" class="settings-dialog" aria-labelledby="template-title">
     <div class="settings-header"><h2 id="template-title">Template customizer</h2><button type="button" id="template-close" class="button icon-button" aria-label="Close templates">×</button></div>
     <form class="drawer-content profile-form" id="template-form">
@@ -402,6 +422,15 @@
         <label>Bottom (in) <input name="bottom" type="number" required min="0.25" max="2" step="0.01" value="1"></label>
         <label>Left (in) <input name="left" type="number" required min="0.25" max="2" step="0.01" value="1"></label>
       </div>
+      <fieldset class="template-branding">
+        <legend>Branding and tables</legend>
+        <label>Running header <input name="header" maxlength="100"></label>
+        <label>Running footer <input name="footer" maxlength="100"></label>
+        <label>Table style <select name="tableStyle"><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select></label>
+        <label class="template-page-numbers"><input type="checkbox" name="pageNumbers"> Page numbers</label>
+        <label class="template-logo-picker">Header logo <input type="file" id="template-logo" accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-describedby="template-logo-help"><span class="settings-help" id="template-logo-help">PNG or JPEG, up to 1 MB.</span></label>
+        <div class="template-logo-preview" id="template-logo-preview" hidden><img id="template-logo-image" alt="Header logo preview"><button type="button" class="button button-quiet" id="template-logo-remove">Remove logo</button></div>
+      </fieldset>
       <p id="template-status" class="status" role="status"></p>
       <button type="submit" class="button button-primary">Save template</button>
     </form>

@@ -68,6 +68,15 @@
 .document-content th { background: var(--doc-table); color: #fff; font-weight: 650; }
 .document-content [data-mdword-border="none"] { border-style:hidden; }
 .document-content tr:nth-child(even) td { background: var(--doc-row); }
+[data-table-style="striped"] th:not([data-mdword-shade]) { color:#243247; background:#e4ebf2; }
+[data-table-style="striped"] tbody td:not([data-mdword-shade]),
+[data-table-style="accent"] tbody td:not([data-mdword-shade]) { background:#fff; }
+[data-table-style="striped"] tbody tr:nth-child(even of :has(> td)) td:not([data-mdword-shade]) { background:#f3f6fa; }
+[data-table-style="accent"] th:not([data-mdword-shade]) {
+  color:#243247; background:color-mix(in srgb, var(--doc-table-accent, #184688) 14%, white);
+}
+.document-content[data-table-style="accent"] { --doc-table-accent:var(--doc-heading, #184688); }
+.document-content[data-template="none"][data-table-style="accent"] { --doc-table-accent:#184688; }
 .document-content :is(code,pre) { font-family: Consolas, monospace; background: var(--doc-row); }
 .document-content code { padding: 1px 3px; }
 .document-content pre { padding: 9px; overflow: auto; }
@@ -120,14 +129,15 @@
 .document-content[data-template="minimal"] th { color: inherit; background: #f4f4f4; }
 .document-content :is(.note,.tip,.important,.warning,.caution)[data-mdword-callout], .document-content .mdword-callout {
   border-inline-start: 3px solid var(--callout-accent, #315aa0);
-  padding: 10px 12px; margin: 12px 0; background: #eff5fd;
+  padding: 8px 12px; margin: 12px 0; background: #eff5fd;
+  color:#253650;
 }
 .document-content .mdword-callout :last-child { margin-bottom: 0; }
 .document-content .mdword-callout.tip { --callout-accent: #2c7651; background: #edf7f0; }
 .document-content .mdword-callout.important { --callout-accent: #65529a; background: #f2effa; }
 .document-content .mdword-callout.warning { --callout-accent: #8a671e; background: #fff7e8; }
 .document-content .mdword-callout.caution { --callout-accent: #a24540; background: #fcefee; }
-.document-content .mdword-callout .title { color: var(--callout-accent, #315aa0); font-weight: 700; }
+.document-content .mdword-callout .title { color: var(--callout-accent, #315aa0); font-weight: 700; margin-bottom:4px; }
 .word-paper .mdword-callout::before { display:block; margin-bottom:5px; color:var(--callout-accent,#315aa0); font-weight:700; content:"Note"; }
 .word-paper .mdword-callout.tip::before { content:"Tip"; }
 .word-paper .mdword-callout.important::before { content:"Important"; }
@@ -148,6 +158,7 @@
   .export-paper table { overflow: visible; }
   .export-paper pre { overflow: visible; }
   .export-paper img { max-height: 5in; object-fit: contain; }
+  .export-paper .mdword-callout .title { break-after: avoid-page; }
   .export-paper .mdword-page-break { break-before: page; border: 0; margin: 0; }
 }
 

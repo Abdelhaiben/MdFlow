@@ -1,12 +1,28 @@
 import { loadTemplates, storeTemplates } from "./draft-storage.js";
+import { readLocalImage } from "./local-images.js";
 
 const get = id => document.getElementById(id);
 const profileKeys = ["name", "heading", "body", "headingSize", "bodySize", "accent", "spacing", "top", "right", "bottom", "left"];
+const presentationFields = { header: "", footer: "", tableStyle: "default" };
 const profileStyles = { heading: "--doc-heading-font", body: "--doc-body-font", headingSize: "--doc-title-size", bodySize: "--doc-size", spacing: "--doc-leading", accent: "--doc-heading" };
 
 export function setupTemplates({ request, selectors, saved, fileMode }) {
   const dialog = get("template-dialog"), form = get("template-form"), existing = get("template-existing"), status = get("template-status");
+  const logoInput = get("template-logo"), logoPreview = get("template-logo-preview"), logoImage = get("template-logo-image");
+  const saveButton = form.querySelector("[type=submit]");
   let profiles = {};
+  let logo = "", logoRevision = 0, loadingLogo = false, saving = false;
+
+  function setLogo(uri) {
+    ++logoRevision;
+    loadingLogo = false;
+    saveButton.disabled = saving;
+    logo = uri || "";
+    logoInput.value = "";
+    logoPreview.hidden = !logo;
+    if (logo) logoImage.src = logo;
+    else logoImage.removeAttribute("src");
+  }
 
   function options() {
     for (const select of [existing, ...selectors]) {
@@ -24,6 +40,9 @@ export function setupTemplates({ request, selectors, saved, fileMode }) {
   function fill(profile) {
     form.reset();
     if (profile) for (const key of profileKeys) form.elements.namedItem(key).value = profile[key];
+    for (const [key, fallback] of Object.entries(presentationFields)) form.elements.namedItem(key).value = profile?.[key] ?? fallback;
+    form.elements.namedItem("pageNumbers").checked = profile?.pageNumbers === true;
+    setLogo(profile?.logo);
   }
 
   get("template-customize").disabled = fileMode;
@@ -39,6 +58,32 @@ export function setupTemplates({ request, selectors, saved, fileMode }) {
     fill(profiles[id]);
     existing.value = id;
   };
+  logoInput.onchange = async () => {
+    const file = logoInput.files[0];
+    if (!file) return;
+    const revision = ++logoRevision;
+    loadingLogo = true;
+    saveButton.disabled = true;
+    status.textContent = "";
+    try {
+      if (file.size > 1024 * 1024) throw new Error("Choose a PNG or JPEG logo up to 1 MB.");
+      const image = await readLocalImage(file);
+      if (revision === logoRevision) setLogo(image.uri);
+    } catch (error) {
+      if (revision !== logoRevision) return;
+      logoInput.value = "";
+      status.textContent = error.message;
+    } finally {
+      if (revision === logoRevision) {
+        loadingLogo = false;
+        saveButton.disabled = saving;
+      }
+    }
+  };
+  get("template-logo-remove").onclick = () => {
+    setLogo("");
+    status.textContent = "";
+  };
   get("template-reference").onchange = async event => {
     const file = event.target.files[0];
     if (!file) return;
@@ -52,8 +97,14 @@ export function setupTemplates({ request, selectors, saved, fileMode }) {
   };
   form.onsubmit = async event => {
     event.preventDefault();
+    if (loadingLogo || saving) return;
+    saving = true;
+    saveButton.disabled = true;
     try {
-      const profile = Object.fromEntries(profileKeys.map(key => [key, form.elements.namedItem(key).value]));
+      const keys = [...profileKeys, ...Object.keys(presentationFields)];
+      const profile = Object.fromEntries(keys.map(key => [key, form.elements.namedItem(key).value]));
+      profile.pageNumbers = form.elements.namedItem("pageNumbers").checked;
+      profile.logo = logo;
       const response = await request("template/validate", profile);
       const id = existing.value || `custom-${crypto.randomUUID()}`;
       const next = { ...profiles, [id]: await response.json() };
@@ -63,6 +114,10 @@ export function setupTemplates({ request, selectors, saved, fileMode }) {
       dialog.close();
       saved(id);
     } catch (error) { status.textContent = error.message; }
+    finally {
+      saving = false;
+      saveButton.disabled = loadingLogo;
+    }
   };
   return {
     async load() { try { profiles = await loadTemplates() || {}; options(); } catch { status.textContent = "Saved templates could not be loaded."; } },

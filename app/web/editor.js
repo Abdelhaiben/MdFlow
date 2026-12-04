@@ -1,4 +1,5 @@
 import { minimalSetup } from "codemirror";
+import { isolateHistory } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
@@ -11,7 +12,7 @@ import { readLocalImage } from "./local-images.js";
 import { setupConverter } from "./file-converter.js";
 import { diffLines } from "diff";
 import { setupRecovery } from "./recovery.js";
-import { setupMarkdownTools, cleanPastedMarkdown } from "./markdown-tools.js";
+import { setupMarkdownTools, cleanAIPaste, cleanPastedMarkdown } from "./markdown-tools.js";
 import { setupPageView } from "./page-view.js";
 import { setupTemplates } from "./templates.js";
 import { createMarkdownSearch } from "./markdown-search.js";
@@ -34,11 +35,13 @@ const pdfDialog = get("pdf-dialog");
 const imageDialog = get("image-dialog");
 const outputName = get("output-name");
 const wordTemplate = get("word-template");
+const markdownTableStyle = get("markdown-table-style");
 const markdownWorkspace = get("markdown-workspace");
 const wordWorkspace = get("word-workspace");
 const converterWorkspace = get("converter-workspace");
 const switchWord = get("switch-word");
 const richTemplate = get("rich-template");
+const wordTableStyle = get("word-table-style");
 const wordName = get("word-name");
 const preview = get("document");
 const previewPane = get("preview-pane");
@@ -103,6 +106,8 @@ let wordConversionAvailable = false;
 let imagePending = false;
 let imageDialogVersion = 0;
 const formatExtensions = { docx: "docx", pdf: "pdf", html: "html", markdown: "md", text: "txt", "markdown-zip": "zip" };
+const layoutBranding = { header: "word-header", footer: "word-footer", pageNumbers: "word-page-numbers" };
+let wordBrandingDefaults = {};
 
 const editorTheme = EditorView.theme({
   "&": { height: "100%", fontSize: "var(--editor-size)", backgroundColor: "var(--surface)", color: "var(--ink)" },
@@ -172,6 +177,7 @@ const markdownTools = setupMarkdownTools({ editor, preview: previewScroll,
     replaceSource(text, name);
   },
 });
+setupSmartPaste();
 const pageView = setupPageView({ available: () => pdfAvailable && !fileMode, hasContent: () => word.hasContent(),
   async getPDF(signal) {
     const response = await request("export", { ...richPayload(), format: "pdf", title: wordName.value }, signal);
@@ -270,7 +276,8 @@ async function saveDraft() {
 function captureDraft(workspace) {
   if (workspace === "markdown") {
     const markdown = editor.state.doc.toString();
-    return { markdown, name: outputName.value, images: matchingImages(markdown), template: wordTemplate.value };
+    return { markdown, name: outputName.value, images: matchingImages(markdown), template: wordTemplate.value,
+      tableStyle: markdownTableStyle.value };
   }
   if (!word.hasDraft()) return null;
   return { html: word.toHTML(), name: wordName.value, template: richTemplate.value, dirty: wordDirty,
@@ -282,8 +289,10 @@ function restoreDraft(workspace, draft) {
   else {
     markdownImages = Object.assign(Object.create(null), draft.images);
     setOption(wordTemplate, draft.template || "modern");
+    setOption(markdownTableStyle, draft.tableStyle || "");
     preview.dataset.template = wordTemplate.value;
     replaceSource(draft.markdown, draft.name);
+    applyTemplateStyles();
   }
   setWorkspace(workspace);
   scheduleDraft();
@@ -293,7 +302,8 @@ function restoreDraft(workspace, draft) {
 function wordLayout() {
   return { toc: get("word-toc").checked, pageNumbers: get("word-page-numbers").checked,
     paper: get("word-paper-size").value, orientation: get("word-orientation").value,
-    header: get("word-header").value, footer: get("word-footer").value };
+    header: get("word-header").value, footer: get("word-footer").value,
+    tableStyle: wordTableStyle.value || undefined };
 }
 
 function richPayload() {
@@ -308,6 +318,8 @@ function templatePayload(selection) {
 function applyTemplateStyles() {
   templates.apply(preview, wordTemplate.value);
   templates.apply(get("word-paper"), richTemplate.value);
+  preview.dataset.tableStyle = markdownTableStyle.value || templates.get(wordTemplate.value)?.tableStyle || "default";
+  get("word-paper").dataset.tableStyle = wordTableStyle.value || templates.get(richTemplate.value)?.tableStyle || "default";
 }
 
 function markdownWithImages(text) {
@@ -318,13 +330,7 @@ const reviewDialog = get("review-dialog");
 get("review-close").onclick = () => reviewDialog.close();
 let reviewRevision = 0;
 
-function reviewMarkdown(next, { title, images, name, fromWord } = {}) {
-  const before = editor.state.doc.toString();
-  if (next === before) { announce("Markdown is already up to date."); return; }
-  const revision = ++reviewRevision;
-  const diff = get("review-diff"), status = get("review-status"), apply = get("review-apply");
-  get("review-title").textContent = title || "Review Markdown changes";
-  status.textContent = fromWord ? "Markdown carries over structure and images. Page layout and some styling are specific to Word." : "";
+function writeDiff(diff, before, next) {
   diff.replaceChildren();
   const summarize = value => value.replace(/data:image\/[\w+.-]+;base64,[A-Za-z0-9+/=]+/g, "[embedded image]");
   const changes = diffLines(summarize(before), summarize(next), { timeout: 700, maxEditLength: 6000 });
@@ -340,7 +346,77 @@ function reviewMarkdown(next, { title, images, name, fromWord } = {}) {
     size += block.textContent.length;
     if (size >= 64000) { truncated = true; break; }
   }
-  if (truncated) status.textContent += `${status.textContent ? " " : ""}Showing the start of this large change.`;
+  return truncated;
+}
+
+function setupSmartPaste() {
+  const trigger = get("paste-ai"), dialog = get("paste-ai-dialog"), source = get("paste-ai-source");
+  const status = get("paste-ai-status"), diff = get("paste-ai-diff");
+  const original = get("paste-ai-original"), cleaned = get("paste-ai-cleaned");
+  let snapshot, selection, suggestion, requestID = 0;
+  function refresh() {
+    const text = source.value;
+    const hasText = Boolean(text.trim());
+    const allowed = hasText && text.length <= limit &&
+      encoder.encode(snapshot.sliceString(0, selection.from) + text + snapshot.sliceString(selection.to)).length <= limit;
+    suggestion = allowed ? cleanAIPaste(text) : text;
+    original.disabled = !allowed;
+    cleaned.disabled = !allowed || suggestion === text || !suggestion.trim();
+    diff.hidden = cleaned.disabled;
+    const truncated = !diff.hidden && writeDiff(diff, text, suggestion);
+    status.textContent = !hasText ? "" : !allowed ? "Keep the resulting Markdown draft under 2 MB."
+      : diff.hidden ? "No cleanup suggested." : truncated ? "Showing the start of the suggested changes." : "Review the suggested changes.";
+  }
+  function insert(text) {
+    if (editor.state.doc !== snapshot) {
+      status.textContent = "The draft changed. Reopen Paste from AI to choose where to insert the text.";
+      return;
+    }
+    editor.dispatch({
+      changes: { from: selection.from, to: selection.to, insert: text },
+      selection: { anchor: selection.from + editor.state.toText(text).length },
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.paste", scrollIntoView: true,
+    });
+    dialog.close();
+    editor.focus();
+  }
+  trigger.onclick = async () => {
+    const id = ++requestID;
+    snapshot = editor.state.doc;
+    selection = editor.state.selection.main;
+    source.value = "";
+    refresh();
+    dialog.showModal();
+    source.focus();
+    try {
+      const text = await navigator.clipboard.readText();
+      if (id !== requestID || !dialog.open || source.value) return;
+      source.value = text;
+      refresh();
+    } catch {
+      if (id === requestID && dialog.open && !source.value) status.textContent = "Paste your clipboard text into the field above.";
+    }
+  };
+  dialog.addEventListener("close", () => {
+    ++requestID;
+    source.value = "";
+    suggestion = "";
+    diff.replaceChildren();
+  });
+  source.addEventListener("input", refresh);
+  original.onclick = () => insert(source.value);
+  cleaned.onclick = () => insert(suggestion);
+}
+
+function reviewMarkdown(next, { title, images, name, fromWord } = {}) {
+  const before = editor.state.doc.toString();
+  if (next === before) { announce("Markdown is already up to date."); return; }
+  const revision = ++reviewRevision;
+  const diff = get("review-diff"), status = get("review-status"), apply = get("review-apply");
+  get("review-title").textContent = title || "Review Markdown changes";
+  status.textContent = fromWord ? "Markdown carries over structure and images. Page layout and some styling are specific to Word." : "";
+  if (writeDiff(diff, before, next)) status.textContent += `${status.textContent ? " " : ""}Showing the start of this large change.`;
   apply.disabled = false;
   apply.onclick = async () => {
     if (editor.state.doc.toString() !== before || (fromWord && word.toHTML() !== fromWord)) {
@@ -519,7 +595,7 @@ async function request(action, body, signal, binaryType = wordMime) {
 async function ensureWordServer() {
   const response = await request("status");
   const data = await response.json();
-  if (data.protocol !== 10) {
+  if (data.protocol !== 11) {
     throw new Error("Close the old Windows launcher and start it again to use the updated app.");
   }
   pdfAvailable = data.pdf === true;
@@ -678,8 +754,19 @@ function wordChanged() {
   pageView.refresh();
 }
 
-function initializeWord(html, { name, template, imported = false, originalName = "", dirty = false, toc = false, pageNumbers = false,
-  paper = "Letter", orientation = "portrait", header = "", footer = "" }) {
+function updateWordBranding(previous = null) {
+  const profile = templates.get(richTemplate.value);
+  const defaults = { header: profile?.header || "", footer: profile?.footer || "", pageNumbers: profile?.pageNumbers === true };
+  for (const [key, id] of Object.entries(layoutBranding)) {
+    const control = get(id);
+    const property = key === "pageNumbers" ? "checked" : "value";
+    if (!previous || control[property] === previous[key]) control[property] = defaults[key];
+  }
+  wordBrandingDefaults = defaults;
+}
+
+function initializeWord(html, { name, template, imported = false, originalName = "", dirty = false, toc = false,
+  paper = "Letter", orientation = "portrait", header, footer, pageNumbers, tableStyle = "" }) {
   pageView.reset();
   word.load(html);
   wordName.value = name?.slice(0, 160) || "Document";
@@ -692,11 +779,13 @@ function initializeWord(html, { name, template, imported = false, originalName =
   importedName = originalName;
   wordDirty = dirty;
   get("word-toc").checked = toc;
-  get("word-page-numbers").checked = pageNumbers;
+  updateWordBranding();
+  if (typeof pageNumbers === "boolean") get("word-page-numbers").checked = pageNumbers;
   setOption(get("word-paper-size"), paper);
   setOption(get("word-orientation"), orientation);
-  get("word-header").value = header;
-  get("word-footer").value = footer;
+  if (typeof header === "string") get("word-header").value = header;
+  if (typeof footer === "string") get("word-footer").value = footer;
+  setOption(wordTableStyle, tableStyle);
   applyTemplateStyles();
 }
 
@@ -730,7 +819,8 @@ function createWordFromMarkdown() {
     if (markdown === renderedText) return preview.innerHTML;
     return (await request("preview", { markdown, images: matchingImages(markdown) })).text();
   };
-  return openWordDraft(getHTML, { name: outputName.value, template: wordTemplate.value, checkServer: true }, ++importSequence);
+  return openWordDraft(getHTML, { name: outputName.value, template: wordTemplate.value,
+    tableStyle: markdownTableStyle.value, checkServer: true }, ++importSequence);
 }
 
 function applyFormatting(format) {
@@ -862,7 +952,8 @@ async function exportDocument(format, extra = {}) {
     const text = editor.state.doc.toString();
     const source = editingWord
       ? richPayload()
-      : { markdown: text, images: matchingImages(text), ...templatePayload(wordTemplate.value) };
+      : { markdown: text, images: matchingImages(text), ...templatePayload(wordTemplate.value),
+        tableStyle: markdownTableStyle.value || undefined };
     await ensureWordServer();
     const response = await request("export", { ...source, ...extra, format, title: name });
     downloadFile(await response.blob(), filename);
@@ -1104,6 +1195,10 @@ wordTemplate.addEventListener("change", () => {
   applyTemplateStyles();
   scheduleDraft();
 });
+markdownTableStyle.addEventListener("change", () => {
+  applyTemplateStyles();
+  scheduleDraft();
+});
 function openWordWorkspace() {
   if (!word.hasDraft()) {
     createWordFromMarkdown();
@@ -1128,8 +1223,13 @@ wordName.addEventListener("input", wordChanged);
 get("word-toc").addEventListener("change", wordChanged);
 get("word-page-numbers").addEventListener("change", wordChanged);
 for (const id of ["word-paper-size", "word-orientation", "word-header", "word-footer"]) get(id).addEventListener("input", wordChanged);
+wordTableStyle.addEventListener("change", () => {
+  applyTemplateStyles();
+  wordChanged();
+});
 richTemplate.addEventListener("change", () => {
   get("word-paper").dataset.template = richTemplate.value;
+  updateWordBranding(wordBrandingDefaults);
   applyTemplateStyles();
   wordChanged();
 });
@@ -1256,6 +1356,7 @@ async function initializeWorkspace() {
     fixedName = typeof markdown.name === "string";
     if (fixedName) outputName.value = markdown.name.slice(0, 160);
     setOption(wordTemplate, markdown.template);
+    setOption(markdownTableStyle, markdown.tableStyle || "");
     preview.dataset.template = wordTemplate.value;
   }
   let restoredWord = false;
@@ -1269,7 +1370,7 @@ async function initializeWorkspace() {
         dirty: rich.dirty === true,
         toc: rich.toc === true,
         pageNumbers: rich.pageNumbers === true,
-        paper: rich.paper, orientation: rich.orientation, header: rich.header, footer: rich.footer,
+        paper: rich.paper, orientation: rich.orientation, header: rich.header, footer: rich.footer, tableStyle: rich.tableStyle,
       });
       restoredWord = true;
     } catch {

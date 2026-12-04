@@ -40,6 +40,7 @@ jobs:
           }
           python -m unittest discover -s tests
           npm ci
+          npm test
           npm run build
           python scripts/package_windows.py
           $compiler = Join-Path $([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe'

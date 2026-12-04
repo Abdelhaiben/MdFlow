@@ -1,9 +1,10 @@
 {
   "name": "quilllatch",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "private": true,
   "scripts": {
-    "build": "esbuild app/web/editor.js --bundle --format=iife --target=chrome109,firefox115,safari16 --minify --legal-comments=inline --outfile=app/web/editor.bundle.js && node scripts/build-assets.mjs"
+    "build": "esbuild app/web/editor.js --bundle --format=iife --target=chrome109,firefox115,safari16 --minify --legal-comments=inline --outfile=app/web/editor.bundle.js && node scripts/build-assets.mjs",
+    "test": "node --test tests/test_smart_paste.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
