@@ -26,7 +26,7 @@ PYTHON_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea415
 PANDOC_SHA256 = "c97542f2800f446e788d9f74237856d995421ad1bb3cc8324286840c5f272d3a"
 
 APP_FILES = (
-    LAUNCHER, "app.py", "export_options.py", "pdf_text.py", "template_profiles.py",
+    LAUNCHER, "app.py", "export_options.py", "pdf_text.py", "template_profiles.py", "updates.py", "package.json",
     "word_conversion.py", "word_layout.py", "convert-word.ps1", "local-content.lua", "index.html",
     "styles.css", "document.css", "editor.bundle.js", "icon.svg", "reference.docx",
     "reference-business.docx", "reference-academic.docx", "THIRD_PARTY_NOTICES.txt", "README.md",

@@ -1,6 +1,6 @@
 {
   "name": "quilllatch",
-  "version": "2.2.0",
+  "version": "2.4.0",
   "private": true,
   "scripts": {
     "build": "esbuild editor.js --bundle --format=iife --target=chrome109,firefox115,safari16 --minify --legal-comments=inline --outfile=editor.bundle.js && node build-assets.mjs"

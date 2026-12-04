@@ -15,8 +15,10 @@ import { setupMarkdownTools, cleanPastedMarkdown } from "./markdown-tools.js";
 import { setupPageView } from "./page-view.js";
 import { setupTemplates } from "./templates.js";
 import { createMarkdownSearch } from "./markdown-search.js";
+import { setupUpdates } from "./updates.js";
 
 const get = (id) => document.getElementById(id);
+const startUpdates = setupUpdates({ request, readStorage });
 const source = get("source");
 const editorMount = get("editor");
 const sourceName = get("source-name");
@@ -517,12 +519,13 @@ async function request(action, body, signal, binaryType = wordMime) {
 async function ensureWordServer() {
   const response = await request("status");
   const data = await response.json();
-  if (data.protocol !== 9) {
+  if (data.protocol !== 10) {
     throw new Error("Close the old Windows launcher and start it again to use the updated app.");
   }
   pdfAvailable = data.pdf === true;
   wordConversionAvailable = data.wordConversion === true;
   updateButtons();
+  startUpdates(data.version);
 }
 
 function matchingImages(text) {

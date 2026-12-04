@@ -18,9 +18,11 @@ Use `--dotnet` if `dotnet.exe` is outside `PATH`. The first build can need inter
 
 ## Verify and share
 
+Push a tag matching the version in `package.json`, such as `v2.4.0`. The **Build Windows release** GitHub Actions workflow builds and checks the Windows downloads and attaches them to a draft. Verify the files and edit the notes before publishing. The in-app notifier checks stable published releases with an uploaded installer or portable archive for the current edition.
+
 On a clean Windows x64 virtual machine, disable networking and run setup from a standard user account. Confirm Start menu launch, optional desktop shortcut, both editors, download, and PDF Page View with Chrome or Edge installed. Enable draft saving, close and reopen the app, and verify the draft. Install a newer version over that copy, verify the draft again, then check that uninstall removes the app and shortcut. Keep the test VM without WebView2 before its first install to exercise the bundled runtime.
 
-On GitHub, create a release for the matching version tag and attach the following files from `dist/`:
+For a local build, create a draft for the matching version tag and attach the following files from `dist/`:
 
 - `QuillLatch-Setup-<version>-win-x64.exe`
 - `QuillLatch-Setup-<version>-win-x64.exe.sha256`

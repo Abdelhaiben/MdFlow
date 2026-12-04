@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f1f4f9">
+  <meta name="theme-color" content="#f0f0f2">
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="description" content="Edit, preview, and turn Markdown into a Word document on your computer.">
@@ -93,6 +93,13 @@
     </header>
 
   <main class="app-main" id="app-main">
+    <div class="notice update-notice" id="update-notice" hidden>
+      <strong id="update-message" role="status"></strong>
+      <div class="notice-actions">
+        <a class="button button-primary" id="update-release" target="_blank" rel="noopener noreferrer">Get update</a>
+        <button type="button" class="button button-quiet" id="dismiss-update">Dismiss</button>
+      </div>
+    </div>
     <div class="notice" id="launch-notice" role="status" hidden>
       <div>
         <strong id="notice-title"></strong>
@@ -513,6 +520,16 @@
       <button class="button button-outline" type="button" id="template-customize">Customize templates</button>
       <p id="draft-detail" class="settings-help">Saves your Markdown and Word drafts, file names, and template selections in this browser.</p>
       <p id="settings-status" class="settings-help" role="status" hidden></p>
+      <section id="app-updates" class="app-updates" aria-labelledby="updates-title" hidden>
+        <div class="updates-heading"><h3 id="updates-title">Updates</h3><span id="app-version"></span></div>
+        <label class="setting setting-check"><span>Check for updates automatically</span><input type="checkbox" id="automatic-updates"></label>
+        <p class="settings-help">Checks GitHub while QuillLatch is open. Install updates when you’re ready.</p>
+        <div class="notice-actions">
+          <button type="button" class="button button-outline" id="check-updates">Check now</button>
+          <a class="button button-primary" id="settings-update-release" target="_blank" rel="noopener noreferrer" hidden>Get update</a>
+        </div>
+        <p id="updates-status" class="settings-help" role="status"></p>
+      </section>
     </div>
   </dialog>
 

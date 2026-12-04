@@ -26,6 +26,7 @@ from zlib import error as DecompressionError
 
 from export_options import IMAGE_URI, PdfUnavailable, collect_images, document_html, pdf_browser, render_pdf, rich_images
 from template_profiles import MARGINS, PRESETS, extract_profile, validate_profile
+from updates import UpdateChecker
 from word_conversion import WORD_OUTPUTS, WordConversionError, convert_with_word, self_contained_word, word_renderer
 from word_layout import format_word_document
 
@@ -35,7 +36,8 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 18765
 APP_ID = "markdown-to-word"
 APP_NAME = "QuillLatch"
-APP_PROTOCOL = 9
+APP_VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+APP_PROTOCOL = 10
 MARKDOWN_LIMIT = 2 * 1024 * 1024
 RICH_LIMIT = 22 * 1024 * 1024
 REQUEST_LIMIT = 32 * 1024 * 1024
@@ -327,6 +329,7 @@ class ConverterHandler(BaseHTTPRequestHandler):
         if self.path == "/api/status":
             payload = json.dumps({
                 "application": APP_ID, "protocol": APP_PROTOCOL,
+                "version": APP_VERSION,
                 "pdf": bool(self.server.pdf_browser),
                 "wordConversion": bool(self.server.word_renderer),
             }).encode()
@@ -351,6 +354,9 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/word/import":
             self.import_word()
+            return
+        if self.path == "/api/check-update":
+            self.send_bytes(HTTPStatus.OK, json.dumps(self.server.updates.check()).encode(), "application/json")
             return
         if self.path in {"/api/template/import", "/api/template/validate"}:
             self.template_profile()
@@ -597,6 +603,7 @@ def main():
         server.pandoc = pandoc
         server.pdf_browser = pdf_browser()
         server.word_renderer = word_renderer()
+        server.updates = UpdateChecker(APP_VERSION, portable=not args.desktop)
         address = f"http://{HOST}:{server.server_port}"
         print(f"{APP_NAME} is ready at {address}", flush=True)
         if args.desktop:

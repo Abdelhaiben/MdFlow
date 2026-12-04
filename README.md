@@ -1,12 +1,20 @@
 # QuillLatch
 
-Edit Markdown and Word drafts, preview paginated PDFs, and convert single files or whole folders on Windows. The app processes files on your device.
+QuillLatch is a Windows workspace for editing Markdown and Word drafts, previewing PDFs, and converting files in batches. Document processing runs on your device.
+
+[**Download for Windows**](https://github.com/Abdelhaiben/QuillLatch/releases/latest)
+
+![QuillLatch showing Markdown and a live Word preview](.github/assets/workspace.png)
 
 ## Install the Windows desktop app
 
 Download `QuillLatch-Setup-<version>-win-x64.exe` from [GitHub Releases](https://github.com/Abdelhaiben/QuillLatch/releases/latest) and run it on 64-bit Windows 10 version 22H2 or Windows 11. Setup includes Python, Pandoc, .NET, and the offline Microsoft Edge WebView2 Runtime installer. It can run without an internet connection and installs for your Windows account.
 
 Open **QuillLatch** from the Start menu. Setup also offers a desktop shortcut. Use **Settings → Apps → Installed apps** to uninstall. To upgrade from Markdown to Word, close the app and run the QuillLatch setup. Desktop drafts and custom templates live in `%LOCALAPPDATA%\Markdown to Word\WebView2` and stay there after an update or uninstall.
+
+## Updates
+
+Starting with 2.4.0, QuillLatch checks GitHub for stable releases while the app is open. A notice links to the release page so you can choose when to install. Use **Settings → Updates** to check manually or turn off automatic checks. If you’re running an earlier version, install the latest release once to enable in-app notices. You can also follow **Watch → Custom → Releases** on GitHub to get notices when QuillLatch is closed.
 
 ## Run the portable Windows build
 
