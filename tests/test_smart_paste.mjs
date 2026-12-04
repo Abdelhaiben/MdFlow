@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cleanAIPaste } from "../app/web/markdown-tools.js";
+import { cleanAIFraming } from "../app/web/markdown-tools.js";
 
-test("cleans standalone chat framing and normalizes balanced LaTeX", () => {
+test("cleans standalone chat framing without changing the equations", () => {
   const source = [
     "Certainly! Here is a draft:",
     "",
@@ -17,7 +17,7 @@ test("cleans standalone chat framing and normalizes balanced LaTeX", () => {
     "",
     "Let me know if you’d like me to make changes.",
   ].join("\r\n");
-  assert.equal(cleanAIPaste(source), "# Notes\n\nThe result is $x^2$.\n\n$$\\frac{a}{b}$$");
+  assert.equal(cleanAIFraming(source), "# Notes\n\nThe result is \\(x^2\\).\n\n\\[\n\\frac{a}{b}\n\\]");
 });
 
 test("keeps literals, existing math, unpaired delimiters, and substantive prose", () => {
@@ -37,10 +37,10 @@ test("keeps literals, existing math, unpaired delimiters, and substantive prose"
     "",
     "> Let me know if you'd like me to adjust it.",
   ].join("\n");
-  assert.equal(cleanAIPaste(source), source);
+  assert.equal(cleanAIFraming(source), source);
 });
 
 test("keeps phrases embedded in the same paragraph", () => {
   const source = "Certainly!\nThis is part of the original paragraph.\n\nKeep everything.\nLet me know if you would like me to adjust it.";
-  assert.equal(cleanAIPaste(source), source);
+  assert.equal(cleanAIFraming(source), source);
 });

@@ -71,7 +71,8 @@ function prepareDocument(html) {
   }
   for (const element of container.querySelectorAll('a[role="doc-noteref"], math')) {
     if (element.matches("math")) {
-      preserve(element, true, "Equation", element.querySelector("annotation")?.textContent || element.textContent);
+      preserve(element.closest(".mdword-display-math") || element, true, "Equation",
+        element.querySelector("annotation")?.textContent || element.textContent);
     } else {
       const body = footnotes.get(element.getAttribute("href"));
       if (body === undefined) continue;
@@ -122,7 +123,7 @@ function prepareDocument(html) {
   return { content: container.innerHTML, items, footnotes };
 }
 
-function preservedNode(inline) {
+function preservedNode(inline, items) {
   const tag = inline ? "span" : "div";
   return Node.create({
     name: inline ? "preservedInline" : "preservedBlock",
@@ -152,6 +153,21 @@ function preservedNode(inline) {
         contenteditable: "false",
         title: `${node.attrs.label} (read-only)`,
       }, node.attrs.label];
+    },
+    addNodeView() {
+      return ({ node }) => {
+        const dom = document.createElement(tag);
+        dom.className = "preserved-word-item";
+        dom.contentEditable = "false";
+        dom.title = node.attrs.label;
+        const saved = items[node.attrs.item];
+        const formula = typeof saved === "string" && cleanHTML(saved).querySelector("math");
+        if (formula) {
+          dom.classList.add("preserved-equation");
+          dom.append(formula.closest(".mdword-display-math") || formula);
+        } else dom.textContent = node.attrs.label;
+        return { dom };
+      };
     },
   });
 }
@@ -788,8 +804,8 @@ export function createWordEditor({ onChange, styleNonce }) {
         TaskList,
         TaskItem.configure({ nested: true }),
         WordNavigationDecorations,
-        preservedNode(true),
-        preservedNode(false),
+        preservedNode(true, next.items),
+        preservedNode(false, next.items),
       ],
       editorProps: {
         attributes: {

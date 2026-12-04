@@ -68,43 +68,7 @@ export function cleanPastedMarkdown(text) {
 const aiOpening = /^(?:(?:certainly|sure|of course)[!.](?:[ \t]+|$))?(?:here(?: is|'s|’s) (?:a|the|your) (?:draft|response|answer|summary|markdown version)(?: (?:in markdown|you requested))?(?:[:.!]|\.{3}|…))?$/i;
 const aiClosing = /^let me know if you(?: would|'d|’d) like me to (?:adjust (?:it|this|anything)|make (?:any )?changes|revise (?:it|this)|expand on (?:it|this|anything))[.!…]?$/i;
 
-function normalizeMath(text) {
-  const tokens = Array.from(text.matchAll(/\\(?:[\\$()[\]])|\$+/g))
-    .filter(match => match[0] !== "\\\\" && match[0] !== "\\$");
-  const nextDollar = new Map();
-  const dollars = new Map();
-  for (let index = tokens.length - 1; index >= 0; index--) {
-    const [delimiter] = tokens[index];
-    if (delimiter !== "$" && delimiter !== "$$") continue;
-    nextDollar.set(index, dollars.get(delimiter));
-    dollars.set(delimiter, index);
-  }
-  let end = 0;
-  const parts = [];
-  for (let index = 0; index < tokens.length; index++) {
-    const open = tokens[index];
-    const potentialDollar = nextDollar.get(index);
-    if (potentialDollar !== undefined) {
-      const close = tokens[potentialDollar];
-      const body = text.slice(open.index + open[0].length, close.index);
-      if (open[0] === "$$" || (/^\S[^\r\n]*$/u.test(body) && /\S$/u.test(body) && !/\d/.test(text[close.index + 1] || ""))) {
-        index = potentialDollar;
-        continue;
-      }
-    }
-    const inline = open[0] === "\\(";
-    const close = tokens[index + 1];
-    if ((!inline && open[0] !== "\\[") || close?.[0] !== (inline ? "\\)" : "\\]")) continue;
-    const body = text.slice(open.index + 2, close.index).trim();
-    if (!body || (inline && /[\r\n]/.test(body))) continue;
-    parts.push(text.slice(end, open.index), inline ? "$" + body + "$" : "$$" + body + "$$");
-    end = close.index + 2;
-    index++;
-  }
-  return parts.join("") + text.slice(end);
-}
-
-export function cleanAIPaste(source) {
+export function cleanAIFraming(source) {
   const lines = cleanPastedMarkdown(source).replace(/\r\n?/g, "\n").split("\n");
   const first = lines.findIndex(line => line.trim());
   const last = lines.findLastIndex(line => line.trim());
@@ -119,16 +83,7 @@ export function cleanAIPaste(source) {
     removed.add(last - 1);
     removed.add(last);
   }
-  const text = lines.filter((_, index) => !removed.has(index)).join("\n");
-  let end = 0;
-  const parts = [];
-  parser.parse(text).iterate({ enter(node) {
-    if (!["FencedCode", "CodeBlock", "InlineCode", "URL", "Autolink"].includes(node.name)) return;
-    parts.push(normalizeMath(text.slice(end, node.from)), text.slice(node.from, node.to));
-    end = node.to;
-    return false;
-  } });
-  return parts.join("") + normalizeMath(text.slice(end));
+  return lines.filter((_, index) => !removed.has(index)).join("\n");
 }
 
 export function setupMarkdownTools({ editor, preview, visible, review, replace, cleanOnPaste, sync }) {

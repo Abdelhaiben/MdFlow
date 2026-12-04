@@ -25,6 +25,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as DecompressionError
 
 from export_options import IMAGE_URI, LOGO_LIMIT, PdfUnavailable, collect_images, document_html, pdf_browser, render_pdf, rich_images
+from markdown_math import normalize_math
 from template_profiles import MARGINS, PRESETS, TABLE_STYLES, extract_profile, validate_profile
 from updates import UpdateChecker
 from word_conversion import WORD_OUTPUTS, WordConversionError, convert_with_word, self_contained_word, word_renderer
@@ -40,7 +41,7 @@ DEFAULT_PORT = 18765
 APP_ID = "markdown-to-word"
 APP_NAME = "QuillLatch"
 APP_VERSION = json.loads(MANIFEST.read_text(encoding="utf-8"))["version"]
-APP_PROTOCOL = 11
+APP_PROTOCOL = 12
 MARKDOWN_LIMIT = 2 * 1024 * 1024
 RICH_LIMIT = 22 * 1024 * 1024
 REQUEST_LIMIT = 32 * 1024 * 1024
@@ -99,6 +100,8 @@ def table_alignment(match):
 
 def convert(document, output_format, pandoc, template="modern", *,
             input_format=MARKDOWN_FORMAT, images=None, image_mode="embed", toc=False, headings="atx"):
+    if input_format == MARKDOWN_FORMAT and output_format != MARKDOWN_WRITER and isinstance(document, str):
+        document = normalize_math(document)
     command = [
         pandoc,
         f"--from={input_format}",
@@ -375,7 +378,8 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
 
         preview = self.path == "/api/preview"
-        if not preview and self.path != "/api/export":
+        math_cleanup = self.path == "/api/normalize-math"
+        if not preview and not math_cleanup and self.path != "/api/export":
             self.send_problem(HTTPStatus.NOT_FOUND, "This action is unavailable.")
             return
         if self.headers.get_content_type() != "application/json":
@@ -389,7 +393,7 @@ class ConverterHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError("Expected a document object")
-            rich = not preview and "html" in payload
+            rich = not (preview or math_cleanup) and "html" in payload
             if rich and "markdown" in payload:
                 raise ValueError("Expected one document format")
             document = payload["html" if rich else "markdown"]
@@ -401,6 +405,10 @@ class ConverterHandler(BaseHTTPRequestHandler):
                 return
         except (ValueError, TypeError, KeyError):
             self.send_problem(HTTPStatus.BAD_REQUEST, "The document could not be read.")
+            return
+        if math_cleanup:
+            result = {"markdown": normalize_math(document)}
+            self.send_bytes(HTTPStatus.OK, json.dumps(result).encode("utf-8"), "application/json")
             return
         template = payload.get("template", "modern")
         if template is not None and (not isinstance(template, str) or template not in {*WORD_TEMPLATES, *PRESETS}):

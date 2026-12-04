@@ -73,7 +73,22 @@
         <button type="button" class="button button-outline" id="open-file" title="Open file">
           <svg class="icon"><use href="#i-folder"></use></svg><span>Open file</span>
         </button>
-        <button type="button" class="button button-quiet" id="history-open" aria-haspopup="dialog" aria-label="History" title="History"><svg class="icon"><use href="#i-history"></use></svg><span>History</span></button>
+        <details class="download-menu" id="document-more">
+          <summary class="button button-quiet" aria-label="More document actions" title="More document actions">More <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
+          <div class="download-options document-actions" role="group" aria-label="More document actions">
+            <button type="button" id="history-open" aria-haspopup="dialog">History</button>
+            <div class="draft-actions" data-draft-actions="markdown">
+              <select class="sample-select" id="load-sample" aria-label="Load sample"><option value="">Load sample</option></select>
+              <button type="button" id="clean-markdown">Clean Markdown</button>
+              <button type="button" id="clear">Clear draft</button>
+            </div>
+            <div class="draft-actions" data-draft-actions="word" hidden>
+              <button type="button" id="new-word">New Word draft</button>
+              <button type="button" id="sync-word">Sync to Markdown</button>
+              <button type="button" id="replace-word">Replace from Markdown</button>
+            </div>
+          </div>
+        </details>
         <details id="download-menu" class="download-menu">
           <summary class="button button-primary" id="download">
             <svg class="icon"><use href="#i-download"></use></svg><span>Export</span><svg class="icon chevron"><use href="#i-chevron"></use></svg>
@@ -115,12 +130,6 @@
 
     <section id="markdown-workspace" aria-labelledby="workspace-markdown">
     <div class="work-notice" id="open-docx-note" hidden><span id="open-docx-name"></span><button type="button" class="button button-outline" id="sync-open-docx">Convert open DOCX to Markdown</button></div>
-    <div class="workspace-actions" aria-label="Markdown actions" role="group">
-        <select class="sample-select" id="load-sample" aria-label="Load sample"><option value="">Load sample</option></select>
-        <button type="button" class="button button-outline switch-editor" id="switch-word" disabled>
-          Open in Word editor <svg class="icon"><use href="#i-arrow"></use></svg>
-        </button>
-    </div>
     <details id="image-issues" class="image-issues" hidden>
       <summary id="image-issue-title">Missing images</summary>
       <ul id="image-issue-list"></ul>
@@ -135,28 +144,31 @@
       <section class="pane source" aria-labelledby="source-title" id="source">
         <div class="pane-header">
           <h2 id="source-title"><span class="pane-icon"><svg class="icon"><use href="#i-code"></use></svg></span>Markdown</h2>
-          <div class="pane-actions">
+          <div class="pane-actions formatting" role="group" aria-label="Markdown formatting">
             <button type="button" class="button button-outline" id="paste-ai">Paste from AI</button>
-            <button type="button" class="button button-quiet" id="clean-markdown">Clean Markdown</button>
-            <button type="button" class="button button-quiet" id="clear">Clear</button>
+            <button type="button" class="button button-quiet find-button" id="find" title="Find and replace (Ctrl+F)"><svg class="icon"><use href="#i-search"></use></svg><span>Find</span></button>
+            <details class="word-layout-options" id="markdown-format">
+              <summary class="button button-quiet">Format <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
+              <div class="word-popover editor-tools" aria-label="Markdown formatting tools" role="group">
+                <div class="editor-tool-row">
+                  <button type="button" class="button icon-button" data-markdown-tool="undo" aria-label="Undo Markdown" title="Undo (Ctrl+Z)">↶</button>
+                  <button type="button" class="button icon-button" data-markdown-tool="redo" aria-label="Redo Markdown" title="Redo (Ctrl+Shift+Z)">↷</button>
+                  <button type="button" class="button icon-button" data-format="bold" aria-label="Bold" title="Bold (Ctrl+B)"><strong aria-hidden="true">B</strong></button>
+                  <button type="button" class="button icon-button" data-format="italic" aria-label="Italic" title="Italic (Ctrl+I)"><em aria-hidden="true">I</em></button>
+                  <button type="button" class="button icon-button" data-format="link" aria-label="Insert link" title="Insert link"><svg class="icon"><use href="#i-link"></use></svg></button>
+                  <button type="button" class="button icon-button" data-format="list" aria-label="Bulleted list" title="Bulleted list"><svg class="icon"><use href="#i-list"></use></svg></button>
+                  <button type="button" class="button icon-button" id="markdown-image" aria-label="Insert image" title="Insert image"><svg class="icon"><use href="#i-image"></use></svg></button>
+                </div>
+                <select id="markdown-more" aria-label="More Markdown formatting">
+                  <option value="">More formatting</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
+                  <option value="strike">Strikethrough</option><option value="code">Inline code</option><option value="codeBlock">Code block</option><option value="math">Math block</option>
+                  <option value="ordered">Numbered list</option><option value="quote">Blockquote</option><option value="footnote">Footnote</option>
+                  <optgroup label="Callouts"><option value="callout-note">Note</option><option value="callout-tip">Tip</option><option value="callout-important">Important</option><option value="callout-warning">Warning</option><option value="callout-caution">Caution</option></optgroup>
+                </select>
+                <details class="markdown-table editor-tool-section" id="markdown-table"><summary class="button button-quiet">Insert table</summary><div class="editor-tool-body"><span id="markdown-table-size" aria-live="polite">1 column × 1 row</span><div id="markdown-table-grid" role="group" aria-label="Select table size"></div></div></details>
+              </div>
+            </details>
           </div>
-        </div>
-        <div class="formatting" role="group" aria-label="Markdown formatting">
-          <button type="button" class="button icon-button" data-markdown-tool="undo" aria-label="Undo Markdown" title="Undo (Ctrl+Z)">↶</button>
-          <button type="button" class="button icon-button" data-markdown-tool="redo" aria-label="Redo Markdown" title="Redo (Ctrl+Shift+Z)">↷</button>
-          <button type="button" class="button icon-button" data-format="bold" aria-label="Bold" title="Bold (Ctrl+B)"><strong aria-hidden="true">B</strong></button>
-          <button type="button" class="button icon-button" data-format="italic" aria-label="Italic" title="Italic (Ctrl+I)"><em aria-hidden="true">I</em></button>
-          <button type="button" class="button icon-button" data-format="link" aria-label="Insert link" title="Insert link"><svg class="icon"><use href="#i-link"></use></svg></button>
-          <button type="button" class="button icon-button" data-format="list" aria-label="Bulleted list" title="Bulleted list"><svg class="icon"><use href="#i-list"></use></svg></button>
-          <button type="button" class="button icon-button" id="markdown-image" aria-label="Insert image" title="Insert image"><svg class="icon"><use href="#i-image"></use></svg></button>
-          <button type="button" class="button button-quiet find-button" id="find" title="Find and replace (Ctrl+F)"><svg class="icon"><use href="#i-search"></use></svg>Find</button>
-          <select id="markdown-more" aria-label="More Markdown formatting">
-            <option value="">Format</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
-            <option value="strike">Strikethrough</option><option value="code">Inline code</option><option value="codeBlock">Code block</option><option value="math">Math block</option>
-            <option value="ordered">Numbered list</option><option value="quote">Blockquote</option><option value="footnote">Footnote</option>
-            <optgroup label="Callouts"><option value="callout-note">Note</option><option value="callout-tip">Tip</option><option value="callout-important">Important</option><option value="callout-warning">Warning</option><option value="callout-caution">Caution</option></optgroup>
-          </select>
-          <details class="word-layout-options markdown-table" id="markdown-table"><summary class="button button-quiet">Table</summary><div class="word-popover"><span id="markdown-table-size" aria-live="polite">1 column × 1 row</span><div id="markdown-table-grid" role="group" aria-label="Select table size"></div></div></details>
         </div>
         <div id="editor" class="editor-mount" data-font="consolas" data-size="15"></div>
         <div class="pane-footer">
@@ -167,29 +179,37 @@
 
       <section class="pane preview" aria-labelledby="preview-title" id="preview-pane">
         <div class="pane-header">
-          <h2 id="preview-title"><span class="pane-icon"><svg class="icon"><use href="#i-page"></use></svg></span>Word preview</h2>
-          <span id="preview-state" class="preview-state" data-state="pending">Updating</span>
-        </div>
-        <div class="preview-tools">
-          <div class="template-field">
-            <label for="word-template">Word template</label>
-            <select id="word-template">
-              <option value="modern">Modern</option>
-              <option value="business">Business</option>
-              <option value="academic">Academic</option>
-              <option value="classic">Classic</option>
-              <option value="minimal">Minimal</option>
-              <option value="none">No template</option>
-            </select>
+          <h2 id="preview-title"><span class="pane-icon"><svg class="icon"><use href="#i-page"></use></svg></span>Preview</h2>
+          <span id="preview-state" class="preview-state" data-state="pending" aria-live="polite">Updating</span>
+          <div class="pane-actions preview-actions">
+            <button type="button" class="button button-quiet" id="outline-toggle" aria-controls="outline" aria-expanded="false" title="Outline">
+              <svg class="icon"><use href="#i-outline"></use></svg><span>Outline</span>
+            </button>
+            <button type="button" class="button button-outline switch-editor" id="switch-word" aria-label="Open in Word editor" title="Open in Word editor" disabled>
+              <svg class="icon"><use href="#i-page"></use></svg><span>Word editor</span>
+            </button>
+            <details class="word-layout-options" id="preview-settings">
+              <summary class="button icon-button" aria-label="Preview settings" title="Preview settings"><svg class="icon"><use href="#i-settings"></use></svg></summary>
+              <div class="word-popover preview-settings-panel" aria-label="Preview settings" role="group">
+                <div class="template-field">
+                  <label for="word-template">Word template</label>
+                  <select id="word-template">
+                    <option value="modern">Modern</option>
+                    <option value="business">Business</option>
+                    <option value="academic">Academic</option>
+                    <option value="classic">Classic</option>
+                    <option value="minimal">Minimal</option>
+                    <option value="none">No template</option>
+                  </select>
+                </div>
+                <div class="template-field">
+                  <label for="markdown-table-style">Table style</label>
+                  <select id="markdown-table-style"><option value="">Use template</option><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select>
+                </div>
+                <button type="button" class="button button-quiet" id="sync-scroll" aria-pressed="false">Sync scroll</button>
+              </div>
+            </details>
           </div>
-          <div class="template-field">
-            <label for="markdown-table-style">Table style</label>
-            <select id="markdown-table-style"><option value="">Use template</option><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select>
-          </div>
-          <button type="button" class="button button-quiet" id="outline-toggle" aria-controls="outline" aria-expanded="false">
-            <svg class="icon"><use href="#i-outline"></use></svg>Outline
-          </button>
-          <button type="button" class="button button-quiet" id="sync-scroll" aria-pressed="false">Sync scroll</button>
         </div>
         <div class="preview-layout" id="preview-layout">
           <nav id="outline" class="outline" aria-label="Document outline" hidden>
@@ -207,28 +227,23 @@
     </section>
 
     <section class="word-workspace" id="word-workspace" aria-labelledby="workspace-word" hidden>
-      <div class="workspace-actions" aria-label="Word draft actions" role="group">
-        <button type="button" class="button button-outline" id="new-word">New draft</button>
-        <button type="button" class="button button-quiet" id="sync-word">Sync to Markdown</button>
-        <button type="button" class="button button-quiet" id="replace-word">Replace from Markdown</button>
-      </div>
       <div class="word-frame app-frame">
         <div class="word-controls">
-          <div class="template-field">
-            <label for="rich-template">Word template</label>
-            <select id="rich-template">
-              <option value="modern">Modern</option>
-              <option value="business">Business</option>
-              <option value="academic">Academic</option>
-              <option value="classic">Classic</option>
-              <option value="minimal">Minimal</option>
-              <option value="none">No template</option>
-            </select>
-          </div>
-          <div class="word-view-toggle" role="group" aria-label="Word view"><button class="button button-quiet" type="button" id="word-continuous" aria-pressed="true">Continuous</button><button class="button button-quiet" type="button" id="word-paged" aria-pressed="false">Page view</button></div>
-          <details class="word-layout-options">
-            <summary class="button button-quiet"><svg class="icon"><use href="#i-settings"></use></svg>Export layout</summary>
+          <div class="word-view-toggle" role="group" aria-label="Word view"><button class="button button-quiet" type="button" id="word-continuous" aria-pressed="true">Edit</button><button class="button button-quiet" type="button" id="word-paged" aria-pressed="false">Page View</button></div>
+          <details class="word-layout-options" id="word-layout-menu">
+            <summary class="button button-quiet"><svg class="icon"><use href="#i-settings"></use></svg>Layout <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
             <div class="word-popover">
+              <div class="template-field">
+                <label for="rich-template">Word template</label>
+                <select id="rich-template">
+                  <option value="modern">Modern</option>
+                  <option value="business">Business</option>
+                  <option value="academic">Academic</option>
+                  <option value="classic">Classic</option>
+                  <option value="minimal">Minimal</option>
+                  <option value="none">No template</option>
+                </select>
+              </div>
               <label><input type="checkbox" id="word-toc"> Table of contents</label>
               <label><input type="checkbox" id="word-page-numbers"> Page numbers</label>
               <label>Paper <select id="word-paper-size"><option>Letter</option><option>A4</option></select></label>
@@ -254,51 +269,56 @@
             </select>
             <button type="button" class="button icon-button" data-word-action="bold" aria-label="Bold" title="Bold (Ctrl+B)" aria-pressed="false"><strong aria-hidden="true">B</strong></button>
             <button type="button" class="button icon-button" data-word-action="italic" aria-label="Italic" title="Italic (Ctrl+I)" aria-pressed="false"><em aria-hidden="true">I</em></button>
-            <button type="button" class="button icon-button" data-word-action="underline" aria-label="Underline" title="Underline (Ctrl+U)" aria-pressed="false"><u aria-hidden="true">U</u></button>
-            <button type="button" class="button icon-button" data-word-action="strike" aria-label="Strikethrough" title="Strikethrough" aria-pressed="false"><s aria-hidden="true">S</s></button>
-            <button type="button" class="button icon-button" data-word-action="highlight" aria-label="Highlight" title="Highlight" aria-pressed="false"><mark aria-hidden="true">H</mark></button>
-            <details class="word-layout-options" id="word-colors"><summary class="button button-quiet">Colors</summary><div class="word-popover"><label>Text color <input id="word-text-color" type="color" value="#214f9a"></label><label>Highlight color <input id="word-highlight-color" type="color" value="#fff093"></label><button class="button button-quiet" type="button" id="word-reset-colors">Clear colors</button></div></details>
-            <button type="button" class="button icon-button" id="word-link" aria-label="Edit link" title="Edit link" aria-haspopup="dialog"><svg class="icon"><use href="#i-link"></use></svg></button>
-            <button type="button" class="button icon-button" id="word-image" aria-label="Insert image" title="Insert image"><svg class="icon"><use href="#i-image"></use></svg></button>
-            <button type="button" class="button button-quiet" id="word-image-properties" hidden>Image properties</button>
           </div>
-          <div class="word-toolbar-group" role="group" aria-label="Lists and tables">
-            <button type="button" class="button icon-button" data-word-action="bulletList" aria-label="Bulleted list" title="Bulleted list" aria-pressed="false"><svg class="icon"><use href="#i-list"></use></svg></button>
-            <button type="button" class="button icon-button" data-word-action="orderedList" aria-label="Numbered list" title="Numbered list" aria-pressed="false"><span aria-hidden="true">1.</span></button>
-            <button type="button" class="button icon-button" data-word-action="taskList" aria-label="Checklist" title="Checklist" aria-pressed="false"><span aria-hidden="true">☑</span></button>
-            <details class="table-menu" id="word-table-menu">
-              <summary class="button button-quiet"><svg class="icon"><use href="#i-table"></use></svg>Table</summary>
-              <div class="table-actions" role="group" aria-label="Table actions">
-                <button type="button" class="button button-quiet" data-word-action="insertTable">Insert table</button>
-                <button type="button" class="button button-quiet" data-word-action="addRowAfter">Add row below</button>
-                <button type="button" class="button button-quiet" data-word-action="addColumnAfter">Add column after</button>
-                <button type="button" class="button button-quiet" data-word-action="deleteRow">Delete row</button>
-                <button type="button" class="button button-quiet" data-word-action="deleteColumn">Delete column</button>
-                <button type="button" class="button button-quiet" data-word-action="mergeCells">Merge selected cells</button>
-                <button type="button" class="button button-quiet" data-word-action="splitCell">Split cell</button>
-                <button type="button" class="button button-quiet" data-word-action="toggleHeaderRow">Toggle header row</button>
-                <button type="button" class="button button-quiet" data-word-action="deleteTable">Delete table</button>
+          <button type="button" class="button button-quiet" id="word-navigation-toggle" aria-expanded="false" aria-controls="word-navigation" title="Find &amp; outline"><svg class="icon"><use href="#i-search"></use></svg><span>Find</span></button>
+          <button type="button" class="button button-quiet" id="word-image-properties" hidden>Image properties</button>
+          <details class="word-layout-options" id="word-format">
+            <summary class="button button-quiet">More formatting <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
+            <div class="word-popover editor-tools" aria-label="Additional Word formatting" role="group">
+              <div class="editor-tool-row" aria-label="Text and objects" role="group">
+                <button type="button" class="button icon-button" data-word-action="underline" aria-label="Underline" title="Underline (Ctrl+U)" aria-pressed="false"><u aria-hidden="true">U</u></button>
+                <button type="button" class="button icon-button" data-word-action="strike" aria-label="Strikethrough" title="Strikethrough" aria-pressed="false"><s aria-hidden="true">S</s></button>
+                <button type="button" class="button icon-button" data-word-action="highlight" aria-label="Highlight" title="Highlight" aria-pressed="false"><mark aria-hidden="true">H</mark></button>
+                <button type="button" class="button icon-button" id="word-link" aria-label="Edit link" title="Edit link" aria-haspopup="dialog"><svg class="icon"><use href="#i-link"></use></svg></button>
+                <button type="button" class="button icon-button" id="word-image" aria-label="Insert image" title="Insert image"><svg class="icon"><use href="#i-image"></use></svg></button>
               </div>
-            </details>
-          </div>
-          <div class="word-toolbar-group" role="group" aria-label="Paragraph and navigation">
-            <select id="word-align" aria-label="Quick paragraph alignment"><option value="">Align</option><option value="default">Default</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select>
-            <details class="word-layout-options" id="paragraph-menu">
-              <summary class="button button-quiet">Paragraph</summary>
-              <form class="word-popover" id="paragraph-form">
-                <label for="paragraph-align">Alignment</label>
-                <select id="paragraph-align"><option value="default">Default</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select>
-                <label for="paragraph-spacing">Line spacing</label>
-                <select id="paragraph-spacing"><option value="default">Default</option><option value="100">Single</option><option value="115">1.15</option><option value="150">1.5</option><option value="200">Double</option></select>
-                <label for="paragraph-indent">Indent</label>
-                <select id="paragraph-indent"><option value="default">Default</option><option value="0">None</option><option value="360">0.25 in</option><option value="720">0.5 in</option><option value="1080">0.75 in</option></select>
-                <button class="button button-primary" type="submit">Apply paragraph style</button>
-              </form>
-            </details>
-            <button type="button" class="button button-quiet" id="word-footnote">Footnote</button>
-            <button type="button" class="button icon-button" data-word-action="pageBreak" aria-label="Insert page break" title="Page break (Ctrl+Enter)"><svg class="icon"><use href="#i-break"></use></svg></button>
-            <button type="button" class="button button-quiet" id="word-navigation-toggle" aria-expanded="false" aria-controls="word-navigation"><svg class="icon"><use href="#i-search"></use></svg>Find &amp; outline</button>
-          </div>
+              <div class="editor-tool-row" role="group" aria-label="Lists and breaks">
+                <button type="button" class="button icon-button" data-word-action="bulletList" aria-label="Bulleted list" title="Bulleted list" aria-pressed="false"><svg class="icon"><use href="#i-list"></use></svg></button>
+                <button type="button" class="button icon-button" data-word-action="orderedList" aria-label="Numbered list" title="Numbered list" aria-pressed="false"><span aria-hidden="true">1.</span></button>
+                <button type="button" class="button icon-button" data-word-action="taskList" aria-label="Checklist" title="Checklist" aria-pressed="false"><span aria-hidden="true">☑</span></button>
+                <button type="button" class="button icon-button" data-word-action="pageBreak" aria-label="Insert page break" title="Page break (Ctrl+Enter)"><svg class="icon"><use href="#i-break"></use></svg></button>
+                <button type="button" class="button button-quiet" id="word-footnote">Footnote</button>
+              </div>
+              <details class="editor-tool-section" id="word-colors"><summary class="button button-quiet">Colors</summary><div class="editor-tool-body"><label>Text color <input id="word-text-color" type="color" value="#214f9a"></label><label>Highlight color <input id="word-highlight-color" type="color" value="#fff093"></label><button class="button button-quiet" type="button" id="word-reset-colors">Clear colors</button></div></details>
+              <details class="table-menu editor-tool-section" id="word-table-menu">
+                <summary class="button button-quiet"><svg class="icon"><use href="#i-table"></use></svg>Table</summary>
+                <div class="editor-tool-body" role="group" aria-label="Table actions">
+                  <button type="button" class="button button-quiet" data-word-action="insertTable">Insert table</button>
+                  <button type="button" class="button button-quiet" data-word-action="addRowAfter">Add row below</button>
+                  <button type="button" class="button button-quiet" data-word-action="addColumnAfter">Add column after</button>
+                  <button type="button" class="button button-quiet" data-word-action="deleteRow">Delete row</button>
+                  <button type="button" class="button button-quiet" data-word-action="deleteColumn">Delete column</button>
+                  <button type="button" class="button button-quiet" data-word-action="mergeCells">Merge selected cells</button>
+                  <button type="button" class="button button-quiet" data-word-action="splitCell">Split cell</button>
+                  <button type="button" class="button button-quiet" data-word-action="toggleHeaderRow">Toggle header row</button>
+                  <button type="button" class="button button-quiet" data-word-action="deleteTable">Delete table</button>
+                </div>
+              </details>
+              <select id="word-align" aria-label="Quick paragraph alignment"><option value="">Align</option><option value="default">Default</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select>
+              <details class="editor-tool-section" id="paragraph-menu">
+                <summary class="button button-quiet">Paragraph</summary>
+                <form class="editor-tool-body" id="paragraph-form">
+                  <label for="paragraph-align">Alignment</label>
+                  <select id="paragraph-align"><option value="default">Default</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select>
+                  <label for="paragraph-spacing">Line spacing</label>
+                  <select id="paragraph-spacing"><option value="default">Default</option><option value="100">Single</option><option value="115">1.15</option><option value="150">1.5</option><option value="200">Double</option></select>
+                  <label for="paragraph-indent">Indent</label>
+                  <select id="paragraph-indent"><option value="default">Default</option><option value="0">None</option><option value="360">0.25 in</option><option value="720">0.5 in</option><option value="1080">0.75 in</option></select>
+                  <button class="button button-primary" type="submit">Apply paragraph style</button>
+                </form>
+              </details>
+            </div>
+          </details>
         </div>
         <div class="context-toolbar" id="word-table-context" role="group" aria-label="Current table" hidden>
           <button type="button" class="button button-quiet" data-word-action="addRowAfter">Add row</button><button type="button" class="button button-quiet" data-word-action="deleteRow">Delete row</button>

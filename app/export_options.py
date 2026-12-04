@@ -110,8 +110,9 @@ def document_html(fragment, title, template, paper=None, orientation=None, *, pa
                "table {border-collapse:collapse} td,th {padding:.3rem .5rem;border:1px solid #ccc}"
                ".mdword-callout {padding:.4rem .8rem;border-inline-start:3px solid #555;background:#f2f2f2}")
         body_open = "<body><main>"
-        if table_style != "default":
+        if table_style != "default" or b'<span class="mdword-display-math"' in fragment:
             css += (ROOT / "web" / "document.css").read_text(encoding="utf-8")
+        if table_style != "default":
             body_open = f'<body><main data-table-style="{table_style}">'
     else:
         css = (ROOT / "web" / "document.css").read_text(encoding="utf-8")

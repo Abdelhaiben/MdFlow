@@ -12,7 +12,7 @@ import { readLocalImage } from "./local-images.js";
 import { setupConverter } from "./file-converter.js";
 import { diffLines } from "diff";
 import { setupRecovery } from "./recovery.js";
-import { setupMarkdownTools, cleanAIPaste, cleanPastedMarkdown } from "./markdown-tools.js";
+import { setupMarkdownTools, cleanAIFraming, cleanPastedMarkdown } from "./markdown-tools.js";
 import { setupPageView } from "./page-view.js";
 import { setupTemplates } from "./templates.js";
 import { createMarkdownSearch } from "./markdown-search.js";
@@ -30,6 +30,7 @@ const clear = get("clear");
 const download = get("download");
 const downloadLabel = download.querySelector("span");
 const downloadMenu = get("download-menu");
+const documentMore = get("document-more");
 const exportButtons = Array.from(downloadMenu.querySelectorAll("[data-export]"));
 const pdfDialog = get("pdf-dialog");
 const imageDialog = get("image-dialog");
@@ -353,19 +354,48 @@ function setupSmartPaste() {
   const trigger = get("paste-ai"), dialog = get("paste-ai-dialog"), source = get("paste-ai-source");
   const status = get("paste-ai-status"), diff = get("paste-ai-diff");
   const original = get("paste-ai-original"), cleaned = get("paste-ai-cleaned");
-  let snapshot, selection, suggestion, requestID = 0;
+  let snapshot, selection, suggestion, requestID = 0, timer, mathRequest;
+  function showSuggestion(text, next) {
+    suggestion = next;
+    cleaned.disabled = suggestion === text || !suggestion.trim();
+    diff.hidden = cleaned.disabled;
+    const truncated = !diff.hidden && writeDiff(diff, text, suggestion);
+    status.textContent = diff.hidden ? "No cleanup suggested."
+      : truncated ? "Showing the start of the suggested changes." : "Review the suggested changes.";
+  }
   function refresh() {
+    clearTimeout(timer);
+    mathRequest?.abort();
     const text = source.value;
     const hasText = Boolean(text.trim());
     const allowed = hasText && text.length <= limit &&
       encoder.encode(snapshot.sliceString(0, selection.from) + text + snapshot.sliceString(selection.to)).length <= limit;
-    suggestion = allowed ? cleanAIPaste(text) : text;
     original.disabled = !allowed;
-    cleaned.disabled = !allowed || suggestion === text || !suggestion.trim();
-    diff.hidden = cleaned.disabled;
-    const truncated = !diff.hidden && writeDiff(diff, text, suggestion);
-    status.textContent = !hasText ? "" : !allowed ? "Keep the resulting Markdown draft under 2 MB."
-      : diff.hidden ? "No cleanup suggested." : truncated ? "Showing the start of the suggested changes." : "Review the suggested changes.";
+    cleaned.disabled = true;
+    diff.hidden = true;
+    status.textContent = hasText ? "Keep the resulting Markdown draft under 2 MB." : "";
+    if (!allowed) return;
+    const framed = cleanAIFraming(text);
+    if (fileMode || (!framed.includes("\\(") && !framed.includes("\\["))) {
+      showSuggestion(text, framed);
+      return;
+    }
+    const controller = new AbortController();
+    mathRequest = controller;
+    status.textContent = "Checking equation delimiters…";
+    timer = setTimeout(async () => {
+      try {
+        const response = await request("normalize-math", { markdown: framed }, controller.signal);
+        const result = await response.json();
+        if (!controller.signal.aborted) showSuggestion(text, result.markdown);
+      } catch {
+        if (!controller.signal.aborted) {
+          showSuggestion(text, framed);
+          status.textContent = cleaned.disabled ? "Equation cleanup is unavailable. You can still insert the original."
+            : "Review the suggested text changes. Equation cleanup is unavailable.";
+        }
+      }
+    }, 150);
   }
   function insert(text) {
     if (editor.state.doc !== snapshot) {
@@ -400,6 +430,8 @@ function setupSmartPaste() {
   };
   dialog.addEventListener("close", () => {
     ++requestID;
+    clearTimeout(timer);
+    mathRequest?.abort();
     source.value = "";
     suggestion = "";
     diff.replaceChildren();
@@ -595,7 +627,7 @@ async function request(action, body, signal, binaryType = wordMime) {
 async function ensureWordServer() {
   const response = await request("status");
   const data = await response.json();
-  if (data.protocol !== 11) {
+  if (data.protocol !== 12) {
     throw new Error("Close the old Windows launcher and start it again to use the updated app.");
   }
   pdfAvailable = data.pdf === true;
@@ -672,7 +704,7 @@ function updateEditor(immediate = false) {
   const words = text.match(wordPattern)?.length || 0;
   const lines = doc.length ? doc.lines : 0;
   stats.textContent = `${words.toLocaleString()} ${words === 1 ? "word" : "words"} · ${lines.toLocaleString()} ${lines === 1 ? "line" : "lines"}`;
-  clear.textContent = text ? "Clear" : "Load example";
+  clear.textContent = text ? "Clear draft" : "Load example";
   canConvert = hasMarkdown && withinLimit;
   updateButtons();
   clearTimeout(previewTimer);
@@ -690,6 +722,7 @@ function updateEditor(immediate = false) {
 }
 
 function showPane(index) {
+  if (activeWorkspaceMenu) activeWorkspaceMenu.open = false;
   activePane = index;
   tabs.forEach((tab, position) => {
     tab.setAttribute("aria-selected", String(position === index));
@@ -729,7 +762,11 @@ function setWorkspace(mode) {
   openFile.querySelector("span").textContent = converting ? "Open files" : "Open file";
   openFile.title = converting ? "Open files" : "Open file";
   get("status").hidden = converting;
-  get("history-open").hidden = converting;
+  documentMore.hidden = converting;
+  documentMore.open = false;
+  for (const actions of documentMore.querySelectorAll("[data-draft-actions]")) {
+    actions.hidden = actions.dataset.draftActions !== mode;
+  }
   downloadMenu.hidden = converting;
   downloadMenu.open = false;
   if (activeWorkspaceMenu) activeWorkspaceMenu.open = false;
@@ -1084,25 +1121,36 @@ for (const button of exportButtons) {
     pdfDialog.showModal();
   });
 }
-document.addEventListener("pointerdown", (event) => {
-  if (downloadMenu.open && !downloadMenu.contains(event.target)) downloadMenu.open = false;
+const topMenus = [documentMore, downloadMenu];
+for (const menu of topMenus) {
+  menu.addEventListener("toggle", () => {
+    if (!menu.open) return;
+    for (const other of topMenus) {
+      if (other !== menu) other.open = false;
+    }
+    if (activeWorkspaceMenu) activeWorkspaceMenu.open = false;
+  });
+  menu.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !menu.open) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  });
+}
+documentMore.addEventListener("click", event => {
+  if (event.target.closest("button")) documentMore.open = false;
 });
-downloadMenu.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && downloadMenu.open) {
-    downloadMenu.open = false;
-    download.focus();
-  }
-});
+get("load-sample").addEventListener("change", () => { documentMore.open = false; });
 
 const workspaceMenus = Array.from(document.querySelectorAll(".app-main details")).filter(menu =>
-  menu.querySelector(":scope > .word-popover, :scope > .table-actions"));
+  menu.querySelector(":scope > .word-popover"));
 const appMain = get("app-main");
 let activeWorkspaceMenu = null;
 
 function positionWorkspaceMenu() {
   if (!activeWorkspaceMenu?.open) return;
   const anchor = activeWorkspaceMenu.querySelector("summary").getBoundingClientRect();
-  const panel = activeWorkspaceMenu.querySelector(":scope > .word-popover, :scope > .table-actions");
+  const panel = activeWorkspaceMenu.querySelector(":scope > .word-popover");
   const bounds = appMain.getBoundingClientRect();
   if (anchor.bottom < bounds.top || anchor.top > bounds.bottom) {
     activeWorkspaceMenu.open = false;
@@ -1128,20 +1176,42 @@ for (const menu of workspaceMenus) {
       if (activeWorkspaceMenu === menu) activeWorkspaceMenu = null;
       return;
     }
+    for (const topMenu of topMenus) topMenu.open = false;
     if (activeWorkspaceMenu && activeWorkspaceMenu !== menu) activeWorkspaceMenu.open = false;
     activeWorkspaceMenu = menu;
     positionWorkspaceMenu();
   });
   menu.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !menu.open) return;
+    if (event.key !== "Escape" || !menu.open || event.defaultPrevented) return;
     event.preventDefault();
+    const section = event.target.closest(".editor-tool-section[open]");
+    if (section) {
+      section.open = false;
+      section.querySelector("summary").focus();
+      return;
+    }
     menu.open = false;
     menu.querySelector("summary").focus();
   });
+  for (const section of menu.querySelectorAll(".editor-tool-section")) {
+    section.addEventListener("toggle", () => {
+      if (activeWorkspaceMenu === menu) positionWorkspaceMenu();
+    });
+  }
 }
 document.addEventListener("pointerdown", event => {
+  for (const menu of topMenus) {
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  }
   if (activeWorkspaceMenu?.open && !activeWorkspaceMenu.contains(event.target)) activeWorkspaceMenu.open = false;
 });
+for (const id of ["markdown-format", "word-format"]) {
+  const menu = get(id);
+  menu.addEventListener("click", event => {
+    if (event.target.closest("button") && !menu.contains(document.activeElement)) menu.open = false;
+  });
+}
+get("markdown-more").addEventListener("change", () => { get("markdown-format").open = false; });
 window.addEventListener("resize", positionWorkspaceMenu);
 appMain.addEventListener("scroll", positionWorkspaceMenu, { passive: true });
 

@@ -249,8 +249,21 @@ local function add_contents(doc)
   return doc
 end
 
+local function display_math(math)
+  if math.mathtype ~= "DisplayMath" then return nil end
+  local boxed = math.text:match("^%s*\\boxed%s*%b{}%s*$") ~= nil
+  if FORMAT == "html5" then
+    local formula = boxed and pandoc.Span({math}, pandoc.Attr("", {"mdword-math-box"})) or math
+    return pandoc.Span({formula}, pandoc.Attr("", {"mdword-display-math"}))
+  end
+  if FORMAT == "docx" and boxed then
+    local marker = pandoc.RawInline("openxml", '<w:r><w:rPr><w:rStyle w:val="MdWordBoxMarker"/></w:rPr><w:t>MdWordBox</w:t></w:r>')
+    return {marker, math}
+  end
+end
+
 return {
   {Link = Link, Image = Image, RawInline = RawInline, RawBlock = RawBlock},
-  {Div = format_block, Figure = format_figure, Span = format_span, Table = format_table},
+  {Div = format_block, Figure = format_figure, Span = format_span, Table = format_table, Math = display_math},
   {Pandoc = add_contents},
 }

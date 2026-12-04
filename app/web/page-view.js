@@ -23,8 +23,8 @@ export function setupPageView({ getPDF, available, hasContent }) {
     stop();
     const version = revision;
     pages.replaceChildren();
-    if (!available()) { status.textContent = "Install Chrome or Edge to preview PDF pages, or return to Continuous."; return; }
-    if (!hasContent()) { status.textContent = "Add content in Continuous to preview pages."; return; }
+    if (!available()) { status.textContent = "Install Chrome or Edge to preview PDF pages, or switch back to Edit."; return; }
+    if (!hasContent()) { status.textContent = "Add content in Edit to preview pages."; return; }
     const request = new AbortController();
     controller = request;
     status.textContent = "Preparing page preview…";

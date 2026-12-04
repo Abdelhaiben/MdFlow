@@ -15,6 +15,7 @@ REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+MATH = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 PARAGRAPH = re.compile(r"^MdWordP-(default|left|center|right|justify)-(default|100|115|150|200)-(default|0|360|720|1080)$")
 HEADING_STYLES = re.compile(r"(?:Heading[1-9]|Title|Subtitle|TOCHeading)(?:Char)?")
 ALERT_COLORS = {"note": ("315AA0", "EFF5FD"), "tip": ("2C7651", "EDF7F0"),
@@ -163,6 +164,37 @@ def attributes(parent, tag, values):
     for name, value in values.items():
         child.setAttributeNS(W, f"w:{name}", str(value))
     return child
+
+
+def box_equations(doc):
+    for style in list(doc.getElementsByTagNameNS(W, "rStyle")):
+        if style.getAttributeNS(W, "val") != "MdWordBoxMarker":
+            continue
+        marker = style.parentNode.parentNode
+        text = first_child(marker, "t")
+        if text is None or text.firstChild is None or text.firstChild.nodeValue != "MdWordBox":
+            continue
+        following = marker.nextSibling
+        while following is not None and following.nodeType != following.ELEMENT_NODE:
+            following = following.nextSibling
+        marker.parentNode.removeChild(marker)
+        if following is None or following.namespaceURI != MATH:
+            continue
+        if following.localName == "oMathPara":
+            equation = next(iter(following.getElementsByTagNameNS(MATH, "oMath")), None)
+        else:
+            equation = following if following.localName == "oMath" else None
+        if equation is None:
+            continue
+        elements = [child for child in equation.childNodes if child.nodeType == child.ELEMENT_NODE]
+        if len(elements) == 1 and (elements[0].namespaceURI, elements[0].localName) == (MATH, "borderBox"):
+            continue
+        border = doc.createElementNS(MATH, "m:borderBox")
+        body = doc.createElementNS(MATH, "m:e")
+        for element in list(equation.childNodes):
+            body.appendChild(element)
+        border.appendChild(body)
+        equation.appendChild(border)
 
 
 def color_table(doc, style, accent):
@@ -315,10 +347,12 @@ def format_word_document(content, number_pages=False, *, neutral=False, header="
     with ZipFile(BytesIO(content)) as original:
         changes = word_page_parts(original, number_pages, header, footer, paper, orientation, profile) if any((number_pages, header, footer, paper, profile)) else {}
         document_xml = changes.get("word/document.xml") or original.read("word/document.xml")
-        if table_style != "default" or any(marker in document_xml for marker in (b'MdWordFigure:', b'MdWordCell:')):
+        if table_style != "default" or any(marker in document_xml for marker in (b'MdWordFigure:', b'MdWordCell:', b'MdWordBoxMarker')):
             doc = minidom.parseString(document_xml)
             align_figures(doc)
             format_cells(doc)
+            if b"MdWordBoxMarker" in document_xml:
+                box_equations(doc)
             if table_style != "default":
                 accent = profile["accent"][1:] if profile else TABLE_ACCENTS.get(template, "184688")
                 color_table(doc, table_style, accent)

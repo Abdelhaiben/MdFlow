@@ -6,7 +6,7 @@ from xml.dom import minidom
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "app"), *sys.path]):
     from template_profiles import BASE, validate_profile
-    from word_layout import W, color_table
+    from word_layout import MATH, W, box_equations, color_table
 
 
 class DocumentStyleTests(unittest.TestCase):
@@ -40,3 +40,15 @@ class DocumentStyleTests(unittest.TestCase):
         self.assertEqual([node.getAttributeNS(W, "fill") for node in doc.getElementsByTagNameNS(W, "shd")],
                          ["E4EBF2", "BBCCDD", "FFFFFF", "F3F6FA", "F3F6FA"])
         self.assertEqual(doc.getElementsByTagNameNS(W, "gridSpan")[0].getAttributeNS(W, "val"), "2")
+
+    def test_boxed_equation_keeps_one_native_border(self):
+        marker = '<w:r><w:rPr><w:rStyle w:val="MdWordBoxMarker"/></w:rPr><w:t>MdWordBox</w:t></w:r>'
+        formula = '<m:r><m:t>x</m:t></m:r>'
+        for contents in (formula, f'<m:borderBox><m:e>{formula}</m:e></m:borderBox>'):
+            with self.subTest(contents=contents):
+                doc = minidom.parseString(
+                    f'<w:p xmlns:w="{W}" xmlns:m="{MATH}">{marker}<m:oMath>{contents}</m:oMath></w:p>'
+                )
+                box_equations(doc)
+                self.assertEqual(len(doc.getElementsByTagNameNS(MATH, "borderBox")), 1)
+                self.assertNotIn("MdWordBoxMarker", doc.toxml())

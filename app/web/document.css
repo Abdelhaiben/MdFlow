@@ -83,6 +83,10 @@
 .document-content pre code { padding: 0; }
 .document-content hr { border: 0; border-top: 1px solid #d9dfd9; }
 .document-content .empty-note { color: #52627c; }
+.mdword-display-math { display:block; max-width:100%; overflow-x:auto; padding:4px 0; text-align:center; }
+.mdword-display-math math { font-size:1.12em; }
+.mdword-math-box { display:inline-block; padding:2px 9px; border:1px solid currentColor; }
+@media print { .mdword-display-math { overflow:visible; break-inside:avoid; } }
 .document-content img { max-width: 100%; height: auto; }
 .document-content figure { margin: 14px 0; }
 .document-content figcaption { color: #52627c; font-size: .9em; }
