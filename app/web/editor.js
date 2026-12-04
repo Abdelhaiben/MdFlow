@@ -12,11 +12,12 @@ import { readLocalImage } from "./local-images.js";
 import { setupConverter } from "./file-converter.js";
 import { diffLines } from "diff";
 import { setupRecovery } from "./recovery.js";
-import { setupMarkdownTools, cleanAIFraming, cleanPastedMarkdown } from "./markdown-tools.js";
+import { setupMarkdownTools, cleanAIFraming, cleanMarkdown } from "./markdown-tools.js";
 import { setupPageView } from "./page-view.js";
 import { setupTemplates } from "./templates.js";
 import { createMarkdownSearch } from "./markdown-search.js";
 import { setupUpdates } from "./updates.js";
+import { setupSplitPane } from "./split-pane.js";
 
 const get = (id) => document.getElementById(id);
 const startUpdates = setupUpdates({ request, readStorage });
@@ -85,6 +86,8 @@ const recovered = preferences.remember === true ? readStorage(draftKey) : {};
 const recoveredWord = preferences.remember === true ? readStorage(wordDraftKey) : {};
 
 let fixedName = typeof recovered.name === "string";
+let markdownIsStarter = typeof recovered.markdown !== "string";
+let markdownShare = preferences.markdownShare;
 let busy = false;
 let connectionLost = false;
 let canConvert = false;
@@ -98,8 +101,12 @@ let editingWord = false;
 let activeWorkspace = "markdown";
 let wordDirty = false;
 let wordImported = false;
+let wordSource = null;
+let wordRevision = 0;
+let handoffPending = false;
 let importedName = "";
 let wordLoading = false;
+let wordLoadingSequence;
 let markdownImages = Object.create(null);
 let imageReference = null;
 let pdfAvailable = true;
@@ -148,7 +155,6 @@ const editor = new EditorView({
     search({ createPanel: createMarkdownSearch }),
     EditorState.allowMultipleSelections.of(true),
     EditorView.cspNonce.of(styleNonce),
-    EditorView.clipboardInputFilter.of(text => get("auto-clean").checked ? cleanPastedMarkdown(text) : text),
     EditorView.contentAttributes.of({ "aria-label": "Markdown", spellcheck: "false", autocapitalize: "off" }),
     wrapping.of(EditorView.lineWrapping),
     gutter.of(lineNumbers()),
@@ -159,6 +165,7 @@ const editor = new EditorView({
     ])),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
+        markdownIsStarter = false;
         announce("");
         updateEditor();
         scheduleDraft();
@@ -170,15 +177,17 @@ const word = createWordEditor({ onChange: wordChanged, styleNonce });
 const recovery = setupRecovery({ capture: captureDraft, restore: restoreDraft,
   persistent: () => !fileMode && rememberInput.checked, report: announce });
 const markdownTools = setupMarkdownTools({ editor, preview: previewScroll,
-  visible: () => !narrowScreen.matches && activeWorkspace === "markdown", sync: get("sync-scroll"), cleanOnPaste: get("auto-clean"),
-  review: (text, title) => reviewMarkdown(text, { title, images: markdownImages }),
+  visible: () => !narrowScreen.matches && activeWorkspace === "markdown", sync: get("sync-scroll"),
   async replace(text, name) {
     if (!await recovery.save("markdown", "Before loading a sample")) return;
     markdownImages = Object.create(null);
     replaceSource(text, name);
   },
 });
-setupSmartPaste();
+setupSplitPane({ grid: get("markdown-split"), divider: get("markdown-divider"), preference: markdownShare,
+  onResize: () => editor.requestMeasure(),
+  onSave(value) { markdownShare = value; savePreferences(); },
+});
 const pageView = setupPageView({ available: () => pdfAvailable && !fileMode, hasContent: () => word.hasContent(),
   async getPDF(signal) {
     const response = await request("export", { ...richPayload(), format: "pdf", title: wordName.value }, signal);
@@ -251,7 +260,7 @@ function savePreferences() {
       wrap: wrapInput.checked,
       lines: linesInput.checked,
       remember: rememberInput.checked,
-      autoClean: get("auto-clean").checked,
+      markdownShare,
     }));
     settingsProblem("");
   } catch {
@@ -278,11 +287,17 @@ function captureDraft(workspace) {
   if (workspace === "markdown") {
     const markdown = editor.state.doc.toString();
     return { markdown, name: outputName.value, images: matchingImages(markdown), template: wordTemplate.value,
-      tableStyle: markdownTableStyle.value };
+      tableStyle: markdownTableStyle.value, starter: markdownIsStarter };
   }
   if (!word.hasDraft()) return null;
   return { html: word.toHTML(), name: wordName.value, template: richTemplate.value, dirty: wordDirty,
-    imported: wordImported, originalName: importedName, ...wordLayout() };
+    imported: wordImported, originalName: importedName, source: wordSource, ...wordLayout() };
+}
+
+function isSavedStarter(draft) {
+  if (draft.markdown !== example) return false;
+  return draft.starter === true || (draft.starter === undefined
+    && draft.name === "Project handoff" && !Object.keys(draft.images || {}).length);
 }
 
 function restoreDraft(workspace, draft) {
@@ -293,6 +308,7 @@ function restoreDraft(workspace, draft) {
     setOption(markdownTableStyle, draft.tableStyle || "");
     preview.dataset.template = wordTemplate.value;
     replaceSource(draft.markdown, draft.name);
+    markdownIsStarter = isSavedStarter(draft);
     applyTemplateStyles();
   }
   setWorkspace(workspace);
@@ -350,97 +366,6 @@ function writeDiff(diff, before, next) {
   return truncated;
 }
 
-function setupSmartPaste() {
-  const trigger = get("paste-ai"), dialog = get("paste-ai-dialog"), source = get("paste-ai-source");
-  const status = get("paste-ai-status"), diff = get("paste-ai-diff");
-  const original = get("paste-ai-original"), cleaned = get("paste-ai-cleaned");
-  let snapshot, selection, suggestion, requestID = 0, timer, mathRequest;
-  function showSuggestion(text, next) {
-    suggestion = next;
-    cleaned.disabled = suggestion === text || !suggestion.trim();
-    diff.hidden = cleaned.disabled;
-    const truncated = !diff.hidden && writeDiff(diff, text, suggestion);
-    status.textContent = diff.hidden ? "No cleanup suggested."
-      : truncated ? "Showing the start of the suggested changes." : "Review the suggested changes.";
-  }
-  function refresh() {
-    clearTimeout(timer);
-    mathRequest?.abort();
-    const text = source.value;
-    const hasText = Boolean(text.trim());
-    const allowed = hasText && text.length <= limit &&
-      encoder.encode(snapshot.sliceString(0, selection.from) + text + snapshot.sliceString(selection.to)).length <= limit;
-    original.disabled = !allowed;
-    cleaned.disabled = true;
-    diff.hidden = true;
-    status.textContent = hasText ? "Keep the resulting Markdown draft under 2 MB." : "";
-    if (!allowed) return;
-    const framed = cleanAIFraming(text);
-    if (fileMode || (!framed.includes("\\(") && !framed.includes("\\["))) {
-      showSuggestion(text, framed);
-      return;
-    }
-    const controller = new AbortController();
-    mathRequest = controller;
-    status.textContent = "Checking equation delimiters…";
-    timer = setTimeout(async () => {
-      try {
-        const response = await request("normalize-math", { markdown: framed }, controller.signal);
-        const result = await response.json();
-        if (!controller.signal.aborted) showSuggestion(text, result.markdown);
-      } catch {
-        if (!controller.signal.aborted) {
-          showSuggestion(text, framed);
-          status.textContent = cleaned.disabled ? "Equation cleanup is unavailable. You can still insert the original."
-            : "Review the suggested text changes. Equation cleanup is unavailable.";
-        }
-      }
-    }, 150);
-  }
-  function insert(text) {
-    if (editor.state.doc !== snapshot) {
-      status.textContent = "The draft changed. Reopen Paste from AI to choose where to insert the text.";
-      return;
-    }
-    editor.dispatch({
-      changes: { from: selection.from, to: selection.to, insert: text },
-      selection: { anchor: selection.from + editor.state.toText(text).length },
-      annotations: isolateHistory.of("full"),
-      userEvent: "input.paste", scrollIntoView: true,
-    });
-    dialog.close();
-    editor.focus();
-  }
-  trigger.onclick = async () => {
-    const id = ++requestID;
-    snapshot = editor.state.doc;
-    selection = editor.state.selection.main;
-    source.value = "";
-    refresh();
-    dialog.showModal();
-    source.focus();
-    try {
-      const text = await navigator.clipboard.readText();
-      if (id !== requestID || !dialog.open || source.value) return;
-      source.value = text;
-      refresh();
-    } catch {
-      if (id === requestID && dialog.open && !source.value) status.textContent = "Paste your clipboard text into the field above.";
-    }
-  };
-  dialog.addEventListener("close", () => {
-    ++requestID;
-    clearTimeout(timer);
-    mathRequest?.abort();
-    source.value = "";
-    suggestion = "";
-    diff.replaceChildren();
-  });
-  source.addEventListener("input", refresh);
-  original.onclick = () => insert(source.value);
-  cleaned.onclick = () => insert(suggestion);
-}
-
 function reviewMarkdown(next, { title, images, name, fromWord } = {}) {
   const before = editor.state.doc.toString();
   if (next === before) { announce("Markdown is already up to date."); return; }
@@ -464,13 +389,31 @@ function reviewMarkdown(next, { title, images, name, fromWord } = {}) {
     if (revision !== reviewRevision || !reviewDialog.open || editor.state.doc.toString() !== before || (fromWord && word.toHTML() !== fromWord)) return;
     markdownImages = Object.assign(Object.create(null), images || {}, markdownWithImages(next));
     if (name) replaceSource(next, name);
-    else editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: next }, userEvent: "input.format" });
+    else editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: next },
+      annotations: isolateHistory.of("full"), userEvent: "input.format" });
     setWorkspace("markdown");
     reviewDialog.close();
+    editor.focus();
     scheduleDraft();
   };
   if (!reviewDialog.open) reviewDialog.showModal();
 }
+
+get("clean-markdown").onclick = async () => {
+  const draft = editor.state.doc;
+  let cleaned = cleanMarkdown(cleanAIFraming(draft.toString()));
+  if (!fileMode && !connectionLost && (cleaned.includes("\\(") || cleaned.includes("\\["))) {
+    try {
+      const response = await request("normalize-math", { markdown: cleaned });
+      cleaned = (await response.json()).markdown;
+    } catch {
+      // Local text cleanup is still available if the converter is disconnected.
+    }
+  }
+  if (activeWorkspace !== "markdown") return;
+  if (editor.state.doc !== draft) { announce("The Markdown changed. Run Review cleanup again.", true); return; }
+  reviewMarkdown(cleaned, { title: "Review cleanup", images: markdownImages });
+};
 
 async function syncWord() {
   if (!word.hasContent()) { announce("Add Word content first.", true); return; }
@@ -785,6 +728,7 @@ function setWorkspace(mode) {
 }
 
 function wordChanged() {
+  wordRevision++;
   wordDirty = true;
   updateButtons();
   scheduleDraft();
@@ -802,7 +746,7 @@ function updateWordBranding(previous = null) {
   wordBrandingDefaults = defaults;
 }
 
-function initializeWord(html, { name, template, imported = false, originalName = "", dirty = false, toc = false,
+function initializeWord(html, { name, template, imported = false, originalName = "", dirty = false, source = null, toc = false,
   paper = "Letter", orientation = "portrait", header, footer, pageNumbers, tableStyle = "" }) {
   pageView.reset();
   word.load(html);
@@ -815,6 +759,8 @@ function initializeWord(html, { name, template, imported = false, originalName =
   wordImported = imported;
   importedName = originalName;
   wordDirty = dirty;
+  wordSource = typeof source === "string" ? source : null;
+  wordRevision++;
   get("word-toc").checked = toc;
   updateWordBranding();
   if (typeof pageNumbers === "boolean") get("word-page-numbers").checked = pageNumbers;
@@ -826,15 +772,18 @@ function initializeWord(html, { name, template, imported = false, originalName =
   applyTemplateStyles();
 }
 
-async function openWordDraft(getHTML, details, sequence) {
+async function openWordDraft(getHTML, details, sequence, isCurrent = () => true) {
   wordLoading = true;
+  wordLoadingSequence = sequence;
   updateButtons();
   announce(details.imported ? "Opening Word file…" : "Preparing the Word editor…");
   try {
     if (details.checkServer) await ensureWordServer();
     const html = await getHTML();
     if (sequence !== importSequence) return;
+    if (!isCurrent()) throw new Error("The workspace changed. Open Word editor again to use the latest draft.");
     if (!await recovery.save("word", "Before replacing the Word draft") || sequence !== importSequence) return;
+    if (!isCurrent()) throw new Error("The workspace changed. Open Word editor again to use the latest draft.");
     initializeWord(html, details);
     setWorkspace("word");
     word.focus();
@@ -843,21 +792,71 @@ async function openWordDraft(getHTML, details, sequence) {
   } catch (error) {
     if (sequence === importSequence) announce(error.message, true);
   } finally {
-    wordLoading = false;
-    updateButtons();
+    if (wordLoadingSequence === sequence) {
+      wordLoading = false;
+      updateButtons();
+    }
   }
 }
 
-function createWordFromMarkdown() {
-  if (wordLoading) return;
-  const markdown = editor.state.doc.toString();
-  const getHTML = async () => {
-    if (!markdown.trim()) return "<p></p>";
-    if (markdown === renderedText) return preview.innerHTML;
-    return (await request("preview", { markdown, images: matchingImages(markdown) })).text();
-  };
-  return openWordDraft(getHTML, { name: outputName.value, template: wordTemplate.value,
-    tableStyle: markdownTableStyle.value, checkServer: true }, ++importSequence);
+function handoffSource(draft) {
+  const { markdown, name, images, template, tableStyle } = draft;
+  return JSON.stringify([markdown, name, template, tableStyle, templates.get(template),
+    Object.keys(images).sort().map(key => [key, images[key]])]);
+}
+
+function showExistingWord() {
+  if (!word.hasDraft()) initializeWord("<p></p>", { name: "Document", template: "modern" });
+  setWorkspace("word");
+  word.focus();
+  announce("");
+}
+
+function chooseWordDraft() {
+  const dialog = get("word-handoff-dialog");
+  return new Promise(resolve => {
+    dialog.returnValue = "cancel";
+    dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true });
+    dialog.showModal();
+  });
+}
+
+async function createWordFromMarkdown({ confirmConflict }) {
+  if (wordLoading || handoffPending) return;
+  const snapshot = captureDraft("markdown");
+  if (confirmConflict && (snapshot.starter || !snapshot.markdown.trim())) {
+    showExistingWord();
+    return;
+  }
+  handoffPending = true;
+  const from = activeWorkspace, beforeWord = wordRevision;
+  const initialSequence = importSequence;
+  const signature = handoffSource(snapshot);
+  const isCurrent = () => activeWorkspace === from && wordRevision === beforeWord
+    && handoffSource(captureDraft("markdown")) === signature;
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(signature));
+    const origin = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    if (initialSequence !== importSequence || !isCurrent()) return;
+    if (confirmConflict && word.hasDraft()) {
+      if (wordSource === origin) { showExistingWord(); return; }
+      if (wordDirty || wordImported || (wordSource === null && word.hasContent())) {
+        const choice = await chooseWordDraft();
+        if (initialSequence !== importSequence || !isCurrent()) return;
+        if (choice === "word") { showExistingWord(); return; }
+        if (choice !== "markdown") return;
+      }
+    }
+    const { markdown, images, name, template, tableStyle } = snapshot;
+    const hasSource = !snapshot.starter && Boolean(markdown.trim());
+    await openWordDraft(async () => hasSource ? (await request("preview", { markdown, images })).text() : "<p></p>",
+      { name: hasSource ? name : "Document", template, tableStyle, source: hasSource ? origin : null,
+        checkServer: hasSource }, ++importSequence, isCurrent);
+  } catch (error) {
+    if (initialSequence === importSequence) announce(error.message, true);
+  } finally {
+    handoffPending = false;
+  }
 }
 
 function applyFormatting(format) {
@@ -1270,19 +1269,15 @@ markdownTableStyle.addEventListener("change", () => {
   scheduleDraft();
 });
 function openWordWorkspace() {
-  if (!word.hasDraft()) {
-    createWordFromMarkdown();
-    return;
-  }
-  setWorkspace("word");
-  word.focus();
-  announce("");
+  if (wordLoading || handoffPending) return;
+  if (activeWorkspace === "markdown") createWordFromMarkdown({ confirmConflict: true });
+  else showExistingWord();
 }
 switchWord.addEventListener("click", openWordWorkspace);
 get("workspace-word").addEventListener("click", openWordWorkspace);
 get("workspace-markdown").addEventListener("click", () => setWorkspace("markdown"));
 get("workspace-converter").addEventListener("click", () => setWorkspace("converter"));
-get("replace-word").addEventListener("click", createWordFromMarkdown);
+get("replace-word").addEventListener("click", () => createWordFromMarkdown({ confirmConflict: false }));
 get("new-word").addEventListener("click", () => {
   openWordDraft(async () => "<p></p>", {
     name: "Document",
@@ -1404,8 +1399,6 @@ setOption(sizeInput, preferences.size);
 wrapInput.checked = preferences.wrap !== false;
 linesInput.checked = preferences.lines !== false;
 rememberInput.checked = preferences.remember === true;
-get("auto-clean").checked = preferences.autoClean === true;
-get("auto-clean").addEventListener("change", savePreferences);
 rememberInput.disabled = fileMode;
 if (fileMode) get("draft-detail").textContent = "Open the app from the Windows launcher to remember a draft.";
 async function initializeWorkspace() {
@@ -1428,6 +1421,7 @@ async function initializeWorkspace() {
     setOption(wordTemplate, markdown.template);
     setOption(markdownTableStyle, markdown.tableStyle || "");
     preview.dataset.template = wordTemplate.value;
+    markdownIsStarter = isSavedStarter(markdown);
   }
   let restoredWord = false;
   if (typeof rich.html === "string") {
@@ -1438,6 +1432,7 @@ async function initializeWorkspace() {
         imported: rich.imported === true,
         originalName: rich.originalName,
         dirty: rich.dirty === true,
+        source: rich.source,
         toc: rich.toc === true,
         pageNumbers: rich.pageNumbers === true,
         paper: rich.paper, orientation: rich.orientation, header: rich.header, footer: rich.footer, tableStyle: rich.tableStyle,

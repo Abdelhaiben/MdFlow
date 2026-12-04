@@ -79,7 +79,7 @@
             <button type="button" id="history-open" aria-haspopup="dialog">History</button>
             <div class="draft-actions" data-draft-actions="markdown">
               <select class="sample-select" id="load-sample" aria-label="Load sample"><option value="">Load sample</option></select>
-              <button type="button" id="clean-markdown">Clean Markdown</button>
+              <button type="button" id="clean-markdown" aria-haspopup="dialog">Review cleanup</button>
               <button type="button" id="clear">Clear draft</button>
             </div>
             <div class="draft-actions" data-draft-actions="word" hidden>
@@ -140,12 +140,11 @@
       <button type="button" role="tab" id="preview-tab" aria-controls="preview-pane" aria-selected="false" tabindex="-1"><svg class="icon"><use href="#i-page"></use></svg>Preview</button>
     </div>
 
-    <div class="workspace app-frame">
+    <div class="workspace app-frame" id="markdown-split">
       <section class="pane source" aria-labelledby="source-title" id="source">
         <div class="pane-header">
           <h2 id="source-title"><span class="pane-icon"><svg class="icon"><use href="#i-code"></use></svg></span>Markdown</h2>
           <div class="pane-actions formatting" role="group" aria-label="Markdown formatting">
-            <button type="button" class="button button-outline" id="paste-ai">Paste from AI</button>
             <button type="button" class="button button-quiet find-button" id="find" title="Find and replace (Ctrl+F)"><svg class="icon"><use href="#i-search"></use></svg><span>Find</span></button>
             <details class="word-layout-options" id="markdown-format">
               <summary class="button button-quiet">Format <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
@@ -176,6 +175,8 @@
           <span id="source-name">Drop a Markdown or Word file here</span>
         </div>
       </section>
+
+      <div id="markdown-divider" class="pane-divider" role="separator" tabindex="0" aria-label="Resize Markdown and Preview" aria-orientation="vertical" aria-controls="source preview-pane" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
 
       <section class="pane preview" aria-labelledby="preview-title" id="preview-pane">
         <div class="pane-header">
@@ -410,19 +411,16 @@
     <div class="settings-header"><h2 id="review-title">Review changes</h2><button type="button" class="button icon-button" id="review-close" aria-label="Close review">×</button></div>
     <div class="drawer-content"><p id="review-status" class="status" role="status"></p><pre id="review-diff" class="draft-preview" tabindex="0" aria-label="Changes"></pre><button type="button" class="button button-primary" id="review-apply">Apply changes</button></div>
   </dialog>
-  <dialog id="paste-ai-dialog" class="settings-dialog review-dialog" aria-labelledby="paste-ai-title">
-    <div class="settings-header"><h2 id="paste-ai-title">Paste from AI</h2></div>
-    <div class="drawer-content paste-ai-content">
-      <label for="paste-ai-source">Clipboard text</label>
-      <textarea id="paste-ai-source" rows="5" spellcheck="false" placeholder="Paste a Markdown response here"></textarea>
-      <p id="paste-ai-status" class="status" role="status"></p>
-      <pre id="paste-ai-diff" class="draft-preview" tabindex="0" aria-label="Suggested changes" hidden></pre>
+  <dialog id="word-handoff-dialog" class="settings-dialog" aria-labelledby="word-handoff-title" aria-describedby="word-handoff-description">
+    <div class="settings-header"><h2 id="word-handoff-title">Open in Word editor</h2></div>
+    <form class="drawer-content" method="dialog">
+      <p id="word-handoff-description">Word editor already has a separate draft. You can keep editing it or use the current Markdown. If you use the Markdown, the previous Word draft goes to History.</p>
       <div class="work-actions">
-        <button type="button" class="button button-quiet" data-close="paste-ai-dialog">Cancel</button>
-        <button type="button" class="button button-outline" id="paste-ai-original" disabled>Insert original</button>
-        <button type="button" class="button button-primary" id="paste-ai-cleaned" disabled>Insert cleaned</button>
+        <button type="submit" class="button button-quiet" value="cancel" autofocus>Cancel</button>
+        <button type="submit" class="button button-outline" value="word">Keep Word draft</button>
+        <button type="submit" class="button button-primary" value="markdown">Use current Markdown</button>
       </div>
-    </div>
+    </form>
   </dialog>
   <dialog id="template-dialog" class="settings-dialog" aria-labelledby="template-title">
     <div class="settings-header"><h2 id="template-title">Template customizer</h2><button type="button" id="template-close" class="button icon-button" aria-label="Close templates">×</button></div>
@@ -565,7 +563,6 @@
       <label class="setting setting-check" for="editor-wrap"><span>Wrap lines</span><input type="checkbox" id="editor-wrap" checked></label>
       <label class="setting setting-check" for="editor-lines"><span>Show line numbers</span><input type="checkbox" id="editor-lines" checked></label>
       <label class="setting setting-check setting-draft" for="remember-draft"><span>Remember draft on this device</span><input type="checkbox" id="remember-draft" aria-describedby="draft-detail"></label>
-      <label class="setting setting-check"><span>Clean Markdown on paste</span><input type="checkbox" id="auto-clean"></label>
       <button class="button button-outline" type="button" id="template-customize">Customize templates</button>
       <p id="draft-detail" class="settings-help">Saves your Markdown and Word drafts, file names, and template selections in this browser.</p>
       <p id="settings-status" class="settings-help" role="status" hidden></p>

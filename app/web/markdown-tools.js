@@ -86,7 +86,7 @@ export function cleanAIFraming(source) {
   return lines.filter((_, index) => !removed.has(index)).join("\n");
 }
 
-export function setupMarkdownTools({ editor, preview, visible, review, replace, cleanOnPaste, sync }) {
+export function setupMarkdownTools({ editor, preview, visible, replace, sync }) {
   const get = id => document.getElementById(id);
   const sample = get("load-sample");
   for (const name of Object.keys(samples)) sample.add(new Option(name, name));
@@ -95,8 +95,6 @@ export function setupMarkdownTools({ editor, preview, visible, review, replace, 
     sample.value = "";
     if (name) await replace(samples[name], name);
   };
-  get("clean-markdown").onclick = () => review(cleanMarkdown(editor.state.doc.toString()), "Clean Markdown");
-  cleanOnPaste.checked = Boolean(cleanOnPaste.checked);
 
   let syncedTarget = null;
   function scroll(from, to) {
