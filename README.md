@@ -1,18 +1,22 @@
-# QuillLatch
+# MdFlow
 
-Turn Markdown from ChatGPT into an editable Word document. QuillLatch gives you a live preview, a Word editor for final touches, and PDF export. Your documents stay on your device.
+Turn Markdown from ChatGPT into an editable Word document. MdFlow gives you a live preview, a Word editor for final touches, and PDF export. Your documents stay on your device.
 
 [**Download for Windows**](https://github.com/Abdelhaiben/QuillLatch/releases/latest)
 
-![QuillLatch showing Markdown and a live Word preview](.github/assets/workspace.png)
+![MdFlow showing Markdown and a live Word preview](.github/assets/workspace.png)
 
 ## From chat to Word
 
 1. Ask ChatGPT, Claude, or Gemini for a Markdown version of a reply you want to share.
-2. Copy it into **Markdown** in QuillLatch. Check the preview, then choose a template or **No template**.
+2. Copy it into **Markdown** in MdFlow. Check the preview, then choose a template or **No template**.
 3. Choose **Export → Word** to save a `.docx`. Use **Open in Word editor** if you’d like to revise the formatted document first.
 
-Markdown preview and export recognize common LaTeX delimiters and produce editable equations in Word. Paste normally, then choose **More → Review cleanup** if you want to trim chat phrasing. Drag the divider to resize the editor and preview. Pick a table style under **Preview settings**, or save a template with your logo, header, footer, and page numbers for recurring documents.
+Markdown preview and export recognize common LaTeX delimiters and produce editable equations in Word, including matrices and systems of equations. Paste normally, then choose **More → Review cleanup** if you want to trim chat phrasing.
+
+Pasted PNG and JPEG images become document attachments when the clipboard includes the image itself. If the copied response supplies a link, use **Missing images → Attach file** to add a local copy.
+
+Drag the divider to resize the editor and preview. Pick a table style under **Preview settings**, or save a template with your logo, header, footer, and page numbers for recurring documents.
 
 <details>
 <summary>Try it with a meeting recap</summary>
@@ -35,13 +39,13 @@ Markdown preview and export recognize common LaTeX delimiters and produce editab
 
 ## Download options
 
-All three downloads run on x64 Windows 10 (22H2) and Windows 11. Both installers add QuillLatch to the Start menu.
+All three downloads run on x64 Windows 10 (22H2) and Windows 11. Both installers add MdFlow to the Start menu.
 
 | Download | Approx. size | When to use it |
 | --- | ---: | --- |
 | **Compact setup** | 87 MB | Recommended. Setup uses the existing WebView2 Runtime or downloads it from Microsoft if needed. |
 | **Full offline setup** | 398 MB | Installs entirely offline and includes the WebView2 Runtime. |
-| **Portable ZIP** | 67 MB | Extract the ZIP, double-click **Start QuillLatch.cmd**, and leave the launcher open while you work. |
+| **Portable ZIP** | 67 MB | Extract the ZIP, double-click **Start MdFlow.cmd**, and leave the launcher open while you work. |
 
 Chrome or Edge enables PDF export and Page View. With Microsoft Word installed, the Converter can preserve the layout of eligible DOCX files when exporting to PDF, RTF, or ODT.
 
@@ -53,11 +57,13 @@ The desktop and portable editions each keep their own workspace. Desktop drafts 
 
 ## Updates
 
-QuillLatch 2.4.0 and newer check GitHub while the app is open. A notice links to the download page when a stable update is available. Use **Settings → Updates** to check manually or change that preference. To upgrade, close QuillLatch and run the new setup.
+MdFlow checks for a stable update when it opens. Choose **Update now** to download and apply the update, or **Later** to continue working. The portable edition downloads the new ZIP for you to extract. Use **Settings → Updates** to check manually or adjust that preference.
+
+QuillLatch 2.5.2 users can follow their existing update notice to install MdFlow once. That upgrade keeps saved drafts, templates, and preferences. Direct updates are available from MdFlow onward.
 
 ## Run from source
 
-Put Python 3.10+ and Pandoc 3.8+ on `PATH`, then open **Start QuillLatch.cmd**. To rebuild the editor bundle after changing the frontend, use Node.js 22.13+ and run `npm ci` followed by `npm run build`.
+Put Python 3.10+ and Pandoc 3.8+ on `PATH`, then open **Start MdFlow.cmd**. To rebuild the editor bundle after changing the frontend, use Node.js 22.13+ and run `npm ci` followed by `npm run build`.
 
 - [`app/`](app) holds the editors, local conversion server, and Word templates.
 - [`desktop/`](desktop) holds the Windows launcher and installer configuration.

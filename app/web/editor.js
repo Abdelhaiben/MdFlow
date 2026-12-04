@@ -9,6 +9,7 @@ import { tags } from "@lezer/highlight";
 import { createWordEditor } from "./word-editor.js";
 import { deleteDrafts, loadDrafts, storeDrafts } from "./draft-storage.js";
 import { readLocalImage } from "./local-images.js";
+import { clipboardPictures, insertPictureReferences } from "./clipboard-images.js";
 import { setupConverter } from "./file-converter.js";
 import { diffLines } from "diff";
 import { setupRecovery } from "./recovery.js";
@@ -20,7 +21,8 @@ import { setupUpdates } from "./updates.js";
 import { setupSplitPane } from "./split-pane.js";
 
 const get = (id) => document.getElementById(id);
-const startUpdates = setupUpdates({ request, readStorage });
+const startUpdates = setupUpdates({ request, readStorage, downloadFile,
+  prepareDrafts: prepareUpdateDrafts, releaseDrafts: releaseUpdateDrafts });
 const source = get("source");
 const editorMount = get("editor");
 const sourceName = get("source-name");
@@ -113,6 +115,8 @@ let pdfAvailable = true;
 let wordConversionAvailable = false;
 let imagePending = false;
 let imageDialogVersion = 0;
+let updateFrozen = false;
+const pendingClipboardImages = new Set();
 const formatExtensions = { docx: "docx", pdf: "pdf", html: "html", markdown: "md", text: "txt", "markdown-zip": "zip" };
 const layoutBranding = { header: "word-header", footer: "word-footer", pageNumbers: "word-page-numbers" };
 let wordBrandingDefaults = {};
@@ -158,6 +162,7 @@ const editor = new EditorView({
     EditorView.contentAttributes.of({ "aria-label": "Markdown", spellcheck: "false", autocapitalize: "off" }),
     wrapping.of(EditorView.lineWrapping),
     gutter.of(lineNumbers()),
+    Prec.highest(EditorView.domEventHandlers({ paste: pasteMarkdownPictures })),
     Prec.highest(keymap.of([
       { key: "Mod-b", run: () => applyFormatting("bold") },
       { key: "Mod-i", run: () => applyFormatting("italic") },
@@ -270,17 +275,43 @@ function savePreferences() {
 
 async function saveDraft() {
   clearTimeout(draftTimer);
-  if (fileMode || !rememberInput.checked || readStorage(preferenceKey).remember !== true) return;
+  if (fileMode || !rememberInput.checked || readStorage(preferenceKey).remember !== true) return false;
   try {
     await storeDrafts({
       markdown: captureDraft("markdown"), word: captureDraft("word"), workspace: activeWorkspace,
     });
     localStorage.removeItem(draftKey);
     localStorage.removeItem(wordDraftKey);
+    return true;
   } catch {
     settingsProblem("This browser couldn’t save the drafts. Download a copy to keep your work.");
     if (!settings.open) announce(settingStatus.textContent, true);
+    return false;
   }
+}
+
+async function prepareUpdateDrafts() {
+  if (busy || wordLoading || imagePending || pendingClipboardImages.size) return false;
+  const unsavedContent = (!markdownIsStarter && editor.state.doc.toString().trim()) || word.hasContent();
+  if (!rememberInput.checked && unsavedContent) {
+    const dialog = get("update-draft-dialog");
+    dialog.returnValue = "cancel";
+    const decision = new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true }));
+    dialog.showModal();
+    if (await decision !== "discard") return false;
+  }
+  if (settings.open) settings.close();
+  document.querySelector(".app-shell").inert = true;
+  updateFrozen = true;
+  if (!rememberInput.checked || await saveDraft()) return true;
+  releaseUpdateDrafts();
+  return false;
+}
+
+function releaseUpdateDrafts() {
+  if (!updateFrozen) return;
+  document.querySelector(".app-shell").inert = false;
+  updateFrozen = false;
 }
 
 function captureDraft(workspace) {
@@ -402,7 +433,7 @@ function reviewMarkdown(next, { title, images, name, fromWord } = {}) {
 get("clean-markdown").onclick = async () => {
   const draft = editor.state.doc;
   let cleaned = cleanMarkdown(cleanAIFraming(draft.toString()));
-  if (!fileMode && !connectionLost && (cleaned.includes("\\(") || cleaned.includes("\\["))) {
+  if (!fileMode && !connectionLost && (cleaned.includes("\\(") || cleaned.includes("\\[") || cleaned.includes("\\begin{"))) {
     try {
       const response = await request("normalize-math", { markdown: cleaned });
       cleaned = (await response.json()).markdown;
@@ -463,6 +494,13 @@ function announce(message, error = false) {
 function setPreviewState(state) {
   previewState.dataset.state = state;
   previewState.textContent = stateLabels[state];
+  if (state !== "ready") get("equation-warning").hidden = true;
+}
+
+function equationWarning(response) {
+  const count = Number(response.headers.get("X-Equation-Warnings"));
+  return count === 1 ? "1 equation could not be rendered. Its TeX is still included."
+    : count > 1 ? count + " equations could not be rendered. Their TeX is still included." : "";
 }
 
 function showConnectionNotice() {
@@ -470,7 +508,7 @@ function showConnectionNotice() {
   if (notice.hidden) return;
   get("notice-title").textContent = fileMode ? "Open the app from its Windows launcher" : "The local converter is disconnected";
   get("notice-text").textContent = fileMode
-    ? "Double-click Start QuillLatch.cmd in File Explorer. Copy your draft before switching tabs."
+    ? "Double-click Start MdFlow.cmd in File Explorer. Copy your draft before switching tabs."
     : activeWorkspace === "converter"
       ? "Keep this tab open. Start the Windows launcher, then try the file conversion again."
       : editingWord
@@ -570,13 +608,13 @@ async function request(action, body, signal, binaryType = wordMime) {
 async function ensureWordServer() {
   const response = await request("status");
   const data = await response.json();
-  if (data.protocol !== 12) {
+  if (data.protocol !== 13) {
     throw new Error("Close the old Windows launcher and start it again to use the updated app.");
   }
   pdfAvailable = data.pdf === true;
   wordConversionAvailable = data.wordConversion === true;
   updateButtons();
-  startUpdates(data.version);
+  startUpdates(data);
 }
 
 function matchingImages(text) {
@@ -632,6 +670,9 @@ async function updatePreview(text) {
     refreshOutline();
     refreshMissingImages();
     setPreviewState("ready");
+    const warning = get("equation-warning");
+    warning.textContent = equationWarning(response);
+    warning.hidden = !warning.textContent;
   } catch (error) {
     if (controller.signal.aborted) return;
     if (connectionLost && renderedText !== null) setPreviewState("error");
@@ -992,7 +1033,9 @@ async function exportDocument(format, extra = {}) {
         tableStyle: markdownTableStyle.value || undefined };
     await ensureWordServer();
     const response = await request("export", { ...source, ...extra, format, title: name });
-    downloadFile(await response.blob(), filename);
+    const warning = equationWarning(response);
+    downloadFile(await response.blob(), filename, !warning);
+    if (warning) announce("Downloaded " + filename + ". " + warning);
   } catch (error) {
     if (connectionLost) setPreviewState("error");
     announce(error.message, true);
@@ -1016,14 +1059,62 @@ function openImageDialog(reference = null) {
   imageDialog.showModal();
 }
 
-function imagePath(file, extension, uri) {
+function imagePath(file, extension, uri, reserved = new Set()) {
   const stem = file.name.replace(/\.[^.]+$/, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "image";
   let target = `images/${stem}.${extension}`;
-  for (let index = 2; markdownImages[target] && markdownImages[target] !== uri; index++) {
+  for (let index = 2; reserved.has(target) || (markdownImages[target] && markdownImages[target] !== uri); index++) {
     target = `images/${stem}-${index}.${extension}`;
   }
   return target;
+}
+
+function imageBudget(attachments) {
+  return Object.keys(attachments).length <= 20
+    && [...new Set(Object.values(attachments))].reduce((sum, value) => sum + value.length * .75, 0) <= 12 * 1024 * 1024;
+}
+
+function pasteMarkdownPictures(event, view) {
+  const data = event.clipboardData;
+  if (!data || !data.types.some(type => type === "text/html" || type === "Files")) return false;
+  const pictures = clipboardPictures(data);
+  if (!pictures.length) return false;
+  for (const picture of pictures) {
+    const file = picture.file || { name: "pasted-image" };
+    picture.target = imagePath(file, file.type === "image/jpeg" ? "jpg" : "png", undefined, pendingClipboardImages);
+    pendingClipboardImages.add(picture.target);
+  }
+  const text = insertPictureReferences(data.getData("text/plain"), pictures);
+  if (text) view.dispatch(view.state.replaceSelection(text), { annotations: isolateHistory.of("full"), userEvent: "input.paste" });
+  const attachmentStore = markdownImages;
+  void attachClipboardPictures(pictures, attachmentStore);
+  return Boolean(text);
+}
+
+async function attachClipboardPictures(pictures, attachmentStore) {
+  let omitted = false;
+  try {
+    for (const { file, target } of pictures) {
+      if (!file) continue;
+      try {
+        const { uri } = await readLocalImage(file);
+        if (markdownImages !== attachmentStore) return;
+        if (!imageBudget({ ...matchingImages(editor.state.doc.toString()), [target]: uri })) {
+          omitted = true;
+          continue;
+        }
+        attachmentStore[target] = uri;
+      } catch {
+        omitted = true;
+      }
+    }
+  } finally {
+    for (const picture of pictures) pendingClipboardImages.delete(picture.target);
+  }
+  if (markdownImages !== attachmentStore) return;
+  updateEditor(true);
+  scheduleDraft();
+  if (omitted) announce("Some images could not be attached. Use Missing images to add a supported file.", true);
 }
 
 async function applyImage(event) {
@@ -1048,8 +1139,7 @@ async function applyImage(event) {
       const target = reference ?? imagePath(file, extension, uri);
       const text = editor.state.doc.toString();
       const attached = { ...matchingImages(text), [target]: uri };
-      const bytes = [...new Set(Object.values(attached))].reduce((sum, value) => sum + value.length * .75, 0);
-      if (Object.keys(attached).length > 20 || bytes > 12 * 1024 * 1024) {
+      if (!imageBudget(attached)) {
         throw new Error("Use up to 20 images and 12 MB of images per draft.");
       }
       markdownImages[target] = uri;

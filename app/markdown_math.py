@@ -9,6 +9,25 @@ FENCE = re.compile(r"^[ ]{0,3}([~]{3,}|[\x60]{3,})(.*)")
 INLINE_LITERAL = re.compile(r"[\x60]+|(?<=\])\((?:\\.|[^()\\\r\n]|\([^()\r\n]*\))*\)|<(?:https?://|mailto:)[^\s<>]+>")
 MATH_LIKE = re.compile(r"\\[a-zA-Z]+|[=+*/^_<>|]|^\s*(?:[A-Za-z]|[0-9]+(?:\.[0-9]+)?)\s*$")
 SINGLE_DOLLAR_BODY = re.compile(r"\S(?:[^\n\r]*\S)?\Z")
+MATRIX = re.compile(
+    r"(\\begin\{((?:[bBpPvV]?matrix\*?)|smallmatrix|array|cases)\})(.*?)(\\end\{\2\})", re.S
+)
+EXTRA_ROW_SLASH = re.compile(r"(?<!\\)\\{3}(?=[0-9]|[A-Za-z](?:\s|[&^_]|$))")
+DOUBLED_ROW = re.compile(r"(?<!\\)\\{4}(?=-\s*\w)")
+DOUBLED_BRACES = re.compile(r"(?<!\\)\\{2}\{([^{}]+?)(?<!\\)\\{2}\}")
+
+
+def repair_math_body(body, copied_with_escaping):
+    def rows(match):
+        content = EXTRA_ROW_SLASH.sub(lambda _: r"\\", match[3])
+        if copied_with_escaping:
+            content = DOUBLED_ROW.sub(lambda _: r"\\", content)
+        return match[1] + content + match[4]
+
+    repaired = MATRIX.sub(rows, body)
+    if copied_with_escaping and not MATRIX.search(repaired) and r"\begin{" not in repaired:
+        repaired = DOUBLED_BRACES.sub(lambda match: r"\{" + match[1] + r"\}", repaired)
+    return repaired
 
 
 def escaped(text, start):
@@ -75,6 +94,10 @@ def normalize_inline(text):
             if mark in ("$", "$$"):
                 if body and (mark == "$$" or (SINGLE_DOLLAR_BODY.fullmatch(body)
                                                and not text[close_end:close_end + 1].isdigit())):
+                    repaired = repair_math_body(body, False)
+                    if repaired != body:
+                        output.extend((text[end:start], mark, repaired, mark))
+                        end = close_end
                     index = close + 1
                     continue
             else:
@@ -85,7 +108,7 @@ def normalize_inline(text):
                         and (literal == len(literals) or literals[literal][0] >= body_end)
                         and (len(mark) == 2 or MATH_LIKE.search(body))):
                     delimiter = "$" if inline else "$$"
-                    output.extend((text[end:start], delimiter, body, delimiter))
+                    output.extend((text[end:start], delimiter, repair_math_body(body, len(mark) == 3), delimiter))
                     end = close_end
                     index = close + 1
                     continue
@@ -94,7 +117,7 @@ def normalize_inline(text):
 
 
 def normalize_math(markdown):
-    if "\\(" not in markdown and "\\[" not in markdown:
+    if "\\(" not in markdown and "\\[" not in markdown and r"\begin{" not in markdown:
         return markdown
     protected = []
     offset = 0

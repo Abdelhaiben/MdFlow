@@ -7,7 +7,7 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="description" content="Edit, preview, and turn Markdown into a Word document on your computer.">
-  <title>QuillLatch</title>
+  <title>MdFlow</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="document.css">
@@ -43,7 +43,7 @@
     <aside class="app-sidebar" aria-label="App navigation">
       <div class="brand">
         <img src="icon.svg" alt="" width="32" height="32">
-        <h1>QuillLatch</h1>
+        <h1>MdFlow</h1>
       </div>
       <nav class="workspace-nav" aria-label="App workspace">
         <button type="button" class="button button-quiet" id="workspace-markdown" title="Markdown" aria-controls="markdown-workspace" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg><span>Markdown</span></button>
@@ -109,10 +109,14 @@
 
   <main class="app-main" id="app-main">
     <div class="notice update-notice" id="update-notice" hidden>
-      <strong id="update-message" role="status"></strong>
+      <div>
+        <strong id="update-message" role="status"></strong>
+        <p id="update-detail" role="status" hidden></p>
+        <progress id="update-progress" aria-label="Update download" max="100" hidden></progress>
+      </div>
       <div class="notice-actions">
-        <a class="button button-primary" id="update-release" target="_blank" rel="noopener noreferrer">Get update</a>
-        <button type="button" class="button button-quiet" id="dismiss-update">Dismiss</button>
+        <button class="button button-primary" id="update-now" type="button">Update now</button>
+        <button type="button" class="button button-quiet" id="dismiss-update">Later</button>
       </div>
     </div>
     <div class="notice" id="launch-notice" role="status" hidden>
@@ -129,6 +133,7 @@
     </div>
 
     <section id="markdown-workspace" aria-labelledby="workspace-markdown">
+    <p class="work-notice" id="equation-warning" role="status" hidden></p>
     <div class="work-notice" id="open-docx-note" hidden><span id="open-docx-name"></span><button type="button" class="button button-outline" id="sync-open-docx">Convert open DOCX to Markdown</button></div>
     <details id="image-issues" class="image-issues" hidden>
       <summary id="image-issue-title">Missing images</summary>
@@ -569,14 +574,25 @@
       <section id="app-updates" class="app-updates" aria-labelledby="updates-title" hidden>
         <div class="updates-heading"><h3 id="updates-title">Updates</h3><span id="app-version"></span></div>
         <label class="setting setting-check"><span>Check for updates automatically</span><input type="checkbox" id="automatic-updates"></label>
-        <p class="settings-help">Checks GitHub while QuillLatch is open. Install updates when you’re ready.</p>
+        <p class="settings-help">Checks for a new release when MdFlow opens.</p>
         <div class="notice-actions">
           <button type="button" class="button button-outline" id="check-updates">Check now</button>
-          <a class="button button-primary" id="settings-update-release" target="_blank" rel="noopener noreferrer" hidden>Get update</a>
+          <button class="button button-primary" id="settings-update-now" type="button" hidden>Update now</button>
         </div>
         <p id="updates-status" class="settings-help" role="status"></p>
       </section>
     </div>
+  </dialog>
+
+  <dialog id="update-draft-dialog" class="settings-dialog" aria-labelledby="update-draft-title">
+    <div class="settings-header"><h2 id="update-draft-title">Save your drafts before updating</h2></div>
+    <form method="dialog" class="settings-content">
+      <p>Draft recovery is off. Cancel to export your work or turn on Remember draft in Settings.</p>
+      <div class="work-actions">
+        <button class="button button-outline" value="discard">Continue without restoring drafts</button>
+        <button class="button button-primary" value="cancel" autofocus>Cancel</button>
+      </div>
+    </form>
   </dialog>
 
   <template id="markdown-search-template">

@@ -29,7 +29,7 @@ jobs:
         with:
           dotnet-version: '10.0.404'
           skip-lts-prepass: true
-      - name: Test and package QuillLatch
+      - name: Test and package MdFlow
         if: github.event_name == 'push'
         shell: pwsh
         run: |
@@ -48,10 +48,10 @@ jobs:
           $bootstrapper = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2Setup.exe'
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124701' -OutFile $runtime
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
-          python scripts/package_desktop.py --iscc $compiler --webview2 $runtime --webview2-bootstrapper $bootstrapper --portable "dist/QuillLatch-Portable-$version-win-x64.zip"
-          python -m zipfile -t "dist/QuillLatch-Portable-$version-win-x64.zip"
-          $full = "dist/QuillLatch-Setup-$version-win-x64.exe"
-          $compact = "dist/QuillLatch-Setup-Compact-$version-win-x64.exe"
+          python scripts/package_desktop.py --iscc $compiler --webview2 $runtime --webview2-bootstrapper $bootstrapper --portable "dist/MdFlow-Portable-$version-win-x64.zip"
+          python -m zipfile -t "dist/MdFlow-Portable-$version-win-x64.zip"
+          $full = "dist/MdFlow-Setup-$version-win-x64.exe"
+          $compact = "dist/MdFlow-Setup-Compact-$version-win-x64.exe"
           foreach ($installer in $full, $compact) {
             $expected = (Get-Content "$installer.sha256" -Raw).Split(' ')[0]
             if ((Get-FileHash $installer -Algorithm SHA256).Hash -ine $expected) { throw "Installer checksum mismatch for $installer." }
@@ -65,9 +65,9 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $full = "dist/QuillLatch-Setup-$version-win-x64.exe"
-          $compact = "dist/QuillLatch-Setup-Compact-$version-win-x64.exe"
-          $portable = "dist/QuillLatch-Portable-$version-win-x64.zip"
+          $full = "dist/MdFlow-Setup-$version-win-x64.exe"
+          $compact = "dist/MdFlow-Setup-Compact-$version-win-x64.exe"
+          $portable = "dist/MdFlow-Portable-$version-win-x64.zip"
           $downloads = @(
             "$compact#Compact setup (Windows x64, recommended)"
             "$full#Full offline setup (Windows x64)"
@@ -75,7 +75,16 @@ jobs:
             "$compact.sha256#Compact setup SHA-256"
             "$full.sha256#Full offline setup SHA-256"
           )
-          gh release create $env:GITHUB_REF_NAME @downloads --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "QuillLatch $version" `
+          # QuillLatch 2.x checks these filenames when it looks for a newer release.
+          $legacySetup = "dist/QuillLatch-Setup-$version-win-x64.exe"
+          $legacyPortable = "dist/QuillLatch-Portable-$version-win-x64.zip"
+          Copy-Item -LiteralPath $full -Destination $legacySetup
+          Copy-Item -LiteralPath $portable -Destination $legacyPortable
+          $downloads += @(
+            "$legacySetup#Compatibility download for QuillLatch setup"
+            "$legacyPortable#Compatibility download for QuillLatch portable"
+          )
+          gh release create $env:GITHUB_REF_NAME @downloads --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "MdFlow $version" `
             --notes 'Choose **Compact setup** for most PCs. It needs internet during setup only if Microsoft Edge WebView2 is missing. **Full offline setup** includes WebView2. **Portable ZIP** runs from an extracted folder.' --generate-notes
       - name: Download the draft installers for a verification retry
         if: github.event_name == 'workflow_dispatch'
@@ -88,7 +97,7 @@ jobs:
           if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Enter a release tag such as v2.4.1.' }
           $version = $env:RELEASE_TAG.Substring(1)
           gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --dir dist `
-            --pattern "QuillLatch-Setup-$version-win-x64.exe" --pattern "QuillLatch-Setup-Compact-$version-win-x64.exe"
+            --pattern "MdFlow-Setup-$version-win-x64.exe" --pattern "MdFlow-Setup-Compact-$version-win-x64.exe"
       - name: Verify WebView2 setup paths on the disposable runner
         shell: pwsh
         timeout-minutes: 12
@@ -97,5 +106,5 @@ jobs:
           ONLINE_ONLY: ${{ inputs.online_only }}
         run: |
           $version = $env:RELEASE_TAG.Substring(1)
-          ./tests/verify-windows-setup.ps1 -Compact "dist/QuillLatch-Setup-Compact-$version-win-x64.exe" `
-            -Full "dist/QuillLatch-Setup-$version-win-x64.exe" -OnlineOnly:($env:ONLINE_ONLY -eq 'true')
+          ./tests/verify-windows-setup.ps1 -Compact "dist/MdFlow-Setup-Compact-$version-win-x64.exe" `
+            -Full "dist/MdFlow-Setup-$version-win-x64.exe" -OnlineOnly:($env:ONLINE_ONLY -eq 'true')

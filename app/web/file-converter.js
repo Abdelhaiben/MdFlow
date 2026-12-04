@@ -215,7 +215,11 @@ export function setupConverter({ request, checkServer, save, fileMode, canPrint,
           row.result = result;
           row.format = target;
           row.settings = signature;
-          row.status = response.headers.get("X-Conversion-Mode") === "content" ? "Ready · formatting may differ" : "Ready to download";
+          const warnings = [];
+          if (response.headers.get("X-Conversion-Mode") === "content") warnings.push("formatting may differ");
+          const equations = Number(response.headers.get("X-Equation-Warnings"));
+          if (equations) warnings.push(equations + (equations === 1 ? " equation kept as TeX" : " equations kept as TeX"));
+          row.status = warnings.length ? "Ready · " + warnings.join(", ") : "Ready to download";
           complete++;
         } catch (error) { row.status = error.message; row.retry = true; }
         render();

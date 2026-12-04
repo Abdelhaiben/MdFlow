@@ -14,14 +14,14 @@ python scripts/package_desktop.py `
   --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
   --webview2 "C:\Downloads\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" `
   --webview2-bootstrapper "C:\Downloads\MicrosoftEdgeWebView2Setup.exe" `
-  --portable "dist\QuillLatch-Portable-<version>-win-x64.zip"
+  --portable "dist\MdFlow-Portable-<version>-win-x64.zip"
 ```
 
 Replace `<version>` with the value in `package.json`. Use `--dotnet` if `dotnet.exe` is outside `PATH`. The first build can need internet access to restore dependencies and fetch Python and Pandoc. The desktop build reuses the portable archive’s runtimes and packages the current editor files.
 
 ## Verify and share
 
-Push a tag matching the version in `package.json`, such as `v2.4.1`. The **Build Windows release** workflow attaches both checked installers and the portable build to a draft, then verifies the WebView2 setup paths on a disposable Windows runner. Review the checks, asset sizes, and release notes before publishing. The in-app notifier checks stable published releases with an uploaded installer or portable archive for the current edition.
+Push a tag matching the version in `package.json`, such as `v2.6.0`. The **Build Windows release** workflow attaches both checked installers and the portable build to a draft, then verifies the WebView2 setup paths on a disposable Windows runner. Review the checks, asset sizes, and release notes before publishing. The updater verifies the size and SHA-256 digest supplied by the official GitHub release before applying the compact installer or offering the portable ZIP. The workflow also attaches compatibility filenames used by QuillLatch 2.x.
 
 Test from a standard user account on a clean Windows x64 virtual machine. With WebView2 missing and networking disabled, confirm that compact setup explains how to retry before it writes any app files. Use separate snapshots to test that full setup installs WebView2 offline and compact setup downloads WebView2 online. With WebView2 present, confirm that compact setup works offline.
 
@@ -29,8 +29,8 @@ Confirm Start menu launch, both editors, Word export, and PDF Page View with Chr
 
 For a local build, create a draft for the matching version tag and attach the following files from `dist/`:
 
-- `QuillLatch-Setup-Compact-<version>-win-x64.exe` and its `.sha256`
-- `QuillLatch-Setup-<version>-win-x64.exe` and its `.sha256`
-- `QuillLatch-Portable-<version>-win-x64.zip`, built with `python scripts/package_windows.py`
+- `MdFlow-Setup-Compact-<version>-win-x64.exe` and its `.sha256`
+- `MdFlow-Setup-<version>-win-x64.exe` and its `.sha256`
+- `MdFlow-Portable-<version>-win-x64.zip`, built with `python scripts/package_windows.py`
 
 Each checksum covers the exact executable being distributed. If you sign either setup with a Windows code-signing certificate, regenerate its checksum after signing. The default build produces unsigned app installers, so Windows SmartScreen may show a warning. The bundled WebView2 executables retain their Microsoft signatures.

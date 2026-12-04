@@ -6,8 +6,8 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>QuillLatch</AssemblyName>
-    <Product>QuillLatch</Product>
+    <AssemblyName>MdFlow</AssemblyName>
+    <Product>MdFlow</Product>
     <Authors>Abdelhai Benmoussa</Authors>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

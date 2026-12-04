@@ -155,6 +155,7 @@ button:disabled { cursor: default; opacity: .58; }
 .notice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .update-notice { background: var(--surface); }
 .update-notice strong { color: var(--ink); }
+.update-notice progress { display: block; width: min(240px, 100%); margin-top: 8px; accent-color: var(--accent); }
 .notice-actions a.button { text-decoration: none; }
 .view-tabs { display: none; }
 

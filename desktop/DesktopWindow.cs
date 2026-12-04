@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -25,6 +28,9 @@ internal sealed class DesktopWindow : Form
     private readonly CancellationTokenSource closing = new();
     private Process? backend;
     private TaskCompletionSource? draftFlushed;
+    private TaskCompletionSource<bool>? updateDraftReady;
+    private bool updating;
+    private bool installing;
     private bool readyToClose;
 
     internal DesktopWindow()
@@ -144,8 +150,139 @@ internal sealed class DesktopWindow : Form
 
     private void ReceiveMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (IsAppAddress(e.Source) && e.WebMessageAsJson == "\"draft-flushed\"")
-            draftFlushed?.TrySetResult();
+        if (!IsAppAddress(e.Source)) return;
+        try
+        {
+            using var message = JsonDocument.Parse(e.WebMessageAsJson);
+            var root = message.RootElement;
+            if (root.ValueKind == JsonValueKind.String && root.GetString() == "draft-flushed")
+                draftFlushed?.TrySetResult();
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)
+                || type.ValueKind != JsonValueKind.String) return;
+            if (type.GetString() == "update-now" && root.TryGetProperty("version", out var value)
+                && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 20 } version
+                && Regex.IsMatch(version, @"\A(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\z"))
+                _ = UpdateAsync(version);
+            if (type.GetString() == "update-draft-ready" && root.TryGetProperty("ready", out var ready))
+                updateDraftReady?.TrySetResult(ready.ValueKind == JsonValueKind.True);
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    private void PostUpdate(string state, string text, int? percent = null) =>
+        editor.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new
+        {
+            type = "update-state", state, text, percent,
+        }));
+
+    private async Task UpdateAsync(string version)
+    {
+        if (updating || closing.IsCancellationRequested) return;
+        updating = true;
+        DirectoryInfo? stage = null;
+        Process? downloader = null;
+        Process? helper = null;
+        try
+        {
+            PostUpdate("busy", "Downloading MdFlow…");
+            var app = Path.Combine(AppContext.BaseDirectory, "app");
+            var installed = Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
+            stage = Directory.CreateTempSubdirectory("mdflow-update-");
+            var download = new ProcessStartInfo(Path.Combine(app, "runtime", "python", "python.exe"))
+            {
+                WorkingDirectory = app, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            foreach (string argument in new[] { "-B", "-u", Path.Combine(app, "updates.py"), stage.FullName, installed, version })
+                download.ArgumentList.Add(argument);
+            downloader = Process.Start(download) ?? throw new InvalidOperationException("Couldn’t start the update download.");
+            _ = downloader.StandardError.ReadToEndAsync();
+            string? digest = null;
+            string? failure = null;
+            string? line;
+            while ((line = await downloader.StandardOutput.ReadLineAsync(closing.Token)) is not null)
+            {
+                using var result = JsonDocument.Parse(line);
+                var data = result.RootElement;
+                if (data.TryGetProperty("percent", out var percent))
+                    PostUpdate("busy", "Downloading MdFlow…", percent.GetInt32());
+                else if (data.TryGetProperty("digest", out var hash)) digest = hash.GetString();
+                else if (data.TryGetProperty("error", out var error)) failure = error.GetString();
+            }
+            await downloader.WaitForExitAsync(closing.Token);
+            if (downloader.ExitCode != 0 || digest is null || !Regex.IsMatch(digest, @"\A[0-9a-f]{64}\z"))
+                throw new InvalidOperationException(failure ?? "The update couldn’t be verified.");
+
+            updateDraftReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var webView = editor.CoreWebView2;
+            if (!IsAppAddress(webView?.Source)) throw new InvalidOperationException("Open the MdFlow workspace and try again.");
+            webView!.PostWebMessageAsJson("""{"type":"prepare-update-drafts"}""");
+            if (!await updateDraftReady.Task.WaitAsync(TimeSpan.FromMinutes(5), closing.Token))
+            {
+                PostUpdate("idle", "Update paused. Your drafts are still open.");
+                return;
+            }
+
+            var run = new ProcessStartInfo(Path.Combine(stage.FullName, "python", "python.exe"))
+            {
+                WorkingDirectory = stage.FullName, UseShellExecute = false, CreateNoWindow = true,
+            };
+            foreach (string argument in new[] { "-B", Path.Combine(stage.FullName, "update_install.py"), version,
+                         digest, Environment.ProcessId.ToString(), AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar) })
+                run.ArgumentList.Add(argument);
+            helper = Process.Start(run) ?? throw new InvalidOperationException("Couldn’t start Windows setup.");
+            var signal = Path.Combine(stage.FullName, "ready");
+            for (int attempt = 0; !File.Exists(signal); attempt++)
+            {
+                if (attempt >= 100 || helper.HasExited) throw new InvalidOperationException("Windows setup couldn’t get ready.");
+                await Task.Delay(100, closing.Token);
+            }
+            PostUpdate("busy", "Restarting to install MdFlow…");
+            installing = true;
+            Close();
+        }
+        catch (OperationCanceledException) when (closing.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or Win32Exception or InvalidOperationException
+                                        or UnauthorizedAccessException or TimeoutException or JsonException or COMException)
+        {
+            if (!closing.IsCancellationRequested) PostUpdate("error", error.Message);
+        }
+        finally
+        {
+            updateDraftReady = null;
+            updating = false;
+            if (downloader is not null)
+            {
+                EndWorker(downloader);
+                downloader.Dispose();
+            }
+            if (!installing)
+            {
+                if (helper is not null) EndWorker(helper);
+                try { stage?.Delete(recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            helper?.Dispose();
+        }
+    }
+
+    private static void EndWorker(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(1000);
+            }
+        }
+        catch (Win32Exception) { }
+        catch (InvalidOperationException) { }
     }
 
     private async void CloseEditor(object? sender, FormClosingEventArgs e)
@@ -156,7 +293,7 @@ internal sealed class DesktopWindow : Form
         closing.Cancel();
 
         // Let the editor finish its IndexedDB write before WebView2 closes.
-        if (editor.CoreWebView2 is { } webView && IsAppAddress(webView.Source))
+        if (!installing && editor.CoreWebView2 is { } webView && IsAppAddress(webView.Source))
         {
             draftFlushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             try

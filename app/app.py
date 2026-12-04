@@ -27,7 +27,7 @@ from zlib import error as DecompressionError
 from export_options import IMAGE_URI, LOGO_LIMIT, PdfUnavailable, collect_images, document_html, pdf_browser, render_pdf, rich_images
 from markdown_math import normalize_math
 from template_profiles import MARGINS, PRESETS, TABLE_STYLES, extract_profile, validate_profile
-from updates import UpdateChecker
+from updates import VERSION, UpdateChecker, download_update
 from word_conversion import WORD_OUTPUTS, WordConversionError, convert_with_word, self_contained_word, word_renderer
 from word_layout import format_word_document
 
@@ -39,9 +39,9 @@ if not MANIFEST.is_file():
 HOST = "127.0.0.1"
 DEFAULT_PORT = 18765
 APP_ID = "markdown-to-word"
-APP_NAME = "QuillLatch"
+APP_NAME = "MdFlow"
 APP_VERSION = json.loads(MANIFEST.read_text(encoding="utf-8"))["version"]
-APP_PROTOCOL = 12
+APP_PROTOCOL = 13
 MARKDOWN_LIMIT = 2 * 1024 * 1024
 RICH_LIMIT = 22 * 1024 * 1024
 REQUEST_LIMIT = 32 * 1024 * 1024
@@ -99,7 +99,8 @@ def table_alignment(match):
 
 
 def convert(document, output_format, pandoc, template="modern", *,
-            input_format=MARKDOWN_FORMAT, images=None, image_mode="embed", toc=False, headings="atx"):
+            input_format=MARKDOWN_FORMAT, images=None, image_mode="embed", toc=False, headings="atx",
+            math_warnings=None):
     if input_format == MARKDOWN_FORMAT and output_format != MARKDOWN_WRITER and isinstance(document, str):
         document = normalize_math(document)
     command = [
@@ -134,7 +135,7 @@ def convert(document, output_format, pandoc, template="modern", *,
             "MDWORD_IMPORT_WORD": "1" if input_format in {"docx", "odt", "rtf"} else "0",
             "MDWORD_TOC": "1" if toc else "0",
         }
-        output = subprocess.run(
+        converted = subprocess.run(
             command,
             input=document.encode("utf-8") if isinstance(document, str) else document,
             capture_output=True,
@@ -143,13 +144,16 @@ def convert(document, output_format, pandoc, template="modern", *,
             cwd=ROOT,
             env=environment,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        ).stdout
+        )
+    if math_warnings is not None:
+        math_warnings.append(converted.stderr.count(b"[WARNING] Could not convert TeX math"))
+    output = converted.stdout
     if output_format == "html5":
         return CELL_SHADE.sub(rb'\1 style="background-color:\2"\3', TABLE_STYLE.sub(table_alignment, output))
     return output
 
 
-def export_document(payload, document, input_format, template, server, format_name):
+def export_document(payload, document, input_format, template, server, format_name, math_warnings=None):
     output_format, _ = {**EXPORTS, **CONVERTER_OUTPUTS}[format_name]
     if format_name == "markdown" and input_format == MARKDOWN_FORMAT and not payload.get("embeddedImages") and not payload.get("headings"):
         return document.encode("utf-8")
@@ -191,7 +195,7 @@ def export_document(payload, document, input_format, template, server, format_na
     result = convert(document, output_format, server.pandoc, reference,
                      input_format=input_format, images=images, image_mode=image_mode,
                      toc=payload.get("toc") is True and format_name in {"docx", "pdf", "html"},
-                     headings=payload.get("headings", "atx"))
+                     headings=payload.get("headings", "atx"), math_warnings=math_warnings)
     if format_name == "docx":
         return format_word_document(result, numbered, neutral=template == "none", profile=profile,
                                     paper=requested_paper, orientation=requested_orientation, header=header, footer=footer,
@@ -303,7 +307,7 @@ def converter_input(data, name):
 
 
 class ConverterHandler(BaseHTTPRequestHandler):
-    def send_bytes(self, status, payload, content_type, style_nonce=None, conversion_mode=None):
+    def send_bytes(self, status, payload, content_type, style_nonce=None, conversion_mode=None, math_warnings=0):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -312,6 +316,8 @@ class ConverterHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         if conversion_mode:
             self.send_header("X-Conversion-Mode", conversion_mode)
+        if math_warnings:
+            self.send_header("X-Equation-Warnings", str(math_warnings))
         style_policy = f"'self' 'nonce-{style_nonce}'" if style_nonce else "'self'"
         # Chrome applies style attributes during contenteditable operations.
         attribute_policy = "style-src-attr 'unsafe-inline'; " if style_nonce else ""
@@ -342,6 +348,7 @@ class ConverterHandler(BaseHTTPRequestHandler):
             payload = json.dumps({
                 "application": APP_ID, "protocol": APP_PROTOCOL,
                 "version": APP_VERSION,
+                "portable": self.server.updates.portable,
                 "pdf": bool(self.server.pdf_browser),
                 "wordConversion": bool(self.server.word_renderer),
             }).encode()
@@ -369,6 +376,9 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/check-update":
             self.send_bytes(HTTPStatus.OK, json.dumps(self.server.updates.check()).encode(), "application/json")
+            return
+        if self.path == "/api/download-update":
+            self.download_portable_update()
             return
         if self.path in {"/api/template/import", "/api/template/validate"}:
             self.template_profile()
@@ -422,16 +432,18 @@ class ConverterHandler(BaseHTTPRequestHandler):
         if not preview and (not isinstance(format_name, str) or format_name not in EXPORTS):
             self.send_problem(HTTPStatus.BAD_REQUEST, "Choose a download format from the app.")
             return
+        math_warnings = []
         try:
             if preview:
                 supplied = payload.get("images", {})
                 if not isinstance(supplied, dict):
                     raise ValueError("Choose valid image attachments.")
                 images, _ = collect_images({**markdown_images(document), **supplied})
-                result = convert(document, "html5", self.server.pandoc, images=images, image_mode="preview")
+                result = convert(document, "html5", self.server.pandoc, images=images, image_mode="preview",
+                                 math_warnings=math_warnings)
             else:
                 result = export_document(payload, document, "html" if rich else MARKDOWN_FORMAT,
-                                         "none" if template is None else template, self.server, format_name)
+                                         "none" if template is None else template, self.server, format_name, math_warnings)
         except ValueError as error:
             self.send_problem(HTTPStatus.BAD_REQUEST, str(error))
             return
@@ -446,7 +458,41 @@ class ConverterHandler(BaseHTTPRequestHandler):
             self.send_problem(HTTPStatus.INTERNAL_SERVER_ERROR, message)
             return
         content_type = "text/html; charset=utf-8" if preview else EXPORTS[format_name][1]
-        self.send_bytes(HTTPStatus.OK, result, content_type)
+        self.send_bytes(HTTPStatus.OK, result, content_type, math_warnings=sum(math_warnings))
+
+    def download_portable_update(self):
+        if not self.server.updates.portable:
+            self.send_problem(HTTPStatus.NOT_FOUND, "Update from the MdFlow desktop window.")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 256 or self.headers.get_content_type() != "application/json":
+                raise ValueError("Choose an update version.")
+            version = json.loads(self.rfile.read(length))["version"]
+            if not isinstance(version, str) or not VERSION.fullmatch(version):
+                raise ValueError("Choose an update version.")
+        except (ValueError, KeyError, TypeError):
+            self.send_problem(HTTPStatus.BAD_REQUEST, "Choose a valid update version.")
+            return
+        try:
+            with TemporaryDirectory(prefix="mdflow-portable-update-") as directory:
+                target, _ = download_update(Path(directory), APP_VERSION, version, True)
+                with target.open("rb") as stream:
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", f'attachment; filename="{target.name}"')
+                    self.send_header("Content-Length", str(target.stat().st_size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    try:
+                        shutil.copyfileobj(stream, self.wfile, 256 * 1024)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+        except ValueError as error:
+            self.send_problem(HTTPStatus.BAD_GATEWAY, str(error))
+        except OSError:
+            self.send_problem(HTTPStatus.BAD_GATEWAY, "Couldn’t download the update. Check your connection and disk space.")
 
     def convert_file(self):
         if self.headers.get_content_type() != "application/octet-stream":
@@ -469,17 +515,18 @@ class ConverterHandler(BaseHTTPRequestHandler):
             word_pair = source == "docx" and output in WORD_OUTPUTS
             native = word_pair and self.server.word_renderer and self_contained_word(data)
             mode = None
+            math_warnings = []
             if editor_mode:
                 images, _ = collect_images(rich_images(document) if input_format == "html" else markdown_images(document))
                 result = convert(document, "html5", self.server.pandoc, images=images,
-                                 input_format=input_format, image_mode="preview")
+                                 input_format=input_format, image_mode="preview", math_warnings=math_warnings)
             elif native:
                 result = convert_with_word(data, output, self.server.word_renderer)
                 mode = "word"
             else:
                 if word_pair:
                     mode = "content"
-                result = export_document(options, document, input_format, None, self.server, output)
+                result = export_document(options, document, input_format, None, self.server, output, math_warnings)
         except WordConversionError as error:
             self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
             return
@@ -498,7 +545,8 @@ class ConverterHandler(BaseHTTPRequestHandler):
         except (OSError, subprocess.CalledProcessError):
             self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, "This file could not be converted. Try another file or format.")
             return
-        self.send_bytes(HTTPStatus.OK, result, CONVERTER_OUTPUTS[output][1], conversion_mode=mode)
+        self.send_bytes(HTTPStatus.OK, result, CONVERTER_OUTPUTS[output][1], conversion_mode=mode,
+                        math_warnings=sum(math_warnings))
 
     def template_profile(self):
         importing = self.path == "/api/template/import"

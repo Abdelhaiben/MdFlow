@@ -1,5 +1,5 @@
-#define AppName "QuillLatch"
-#define AppExe "QuillLatch.exe"
+#define AppName "MdFlow"
+#define AppExe "MdFlow.exe"
 
 [Setup]
 AppId=MarkdownToWord.AbdelhaiBenmoussa
@@ -9,6 +9,7 @@ AppPublisher=Abdelhai Benmoussa
 VersionInfoVersion={#AppVersion}
 AppMutex=Local\MarkdownToWord.AbdelhaiBenmoussa
 DefaultDirName={localappdata}\Programs\{#AppName}
+UsePreviousAppDir=yes
 DefaultGroupName={#AppName}
 UsePreviousGroup=no
 DisableProgramGroupPage=yes
@@ -36,15 +37,6 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Source: "{#PublishDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#WebViewInstaller}"; DestName: "WebView2RuntimeSetup.exe"; Flags: dontcopy nocompression
 
-[InstallDelete]
-Type: files; Name: "{app}\Markdown to Word.exe"
-Type: files; Name: "{app}\Markdown to Word.dll"
-Type: files; Name: "{app}\Markdown to Word.deps.json"
-Type: files; Name: "{app}\Markdown to Word.runtimeconfig.json"
-Type: files; Name: "{userprograms}\Markdown to Word\Markdown to Word.lnk"
-Type: dirifempty; Name: "{userprograms}\Markdown to Word"
-Type: files; Name: "{userdesktop}\Markdown to Word.lnk"
-
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
@@ -61,7 +53,7 @@ const
 #ifdef CompactSetup
   RuntimeAction = 'Downloading and installing Microsoft Edge WebView2 Runtime.';
   RuntimeSource = 'the Microsoft Evergreen Bootstrapper';
-  RuntimeRecovery = 'Connect to the internet and run Compact setup again, or use Full offline setup from the QuillLatch release page.';
+  RuntimeRecovery = 'Connect to the internet and run Compact setup again, or use Full offline setup from the MdFlow release page.';
 #else
   RuntimeAction = 'Installing Microsoft Edge WebView2 Runtime.';
   RuntimeSource = 'the bundled offline installer';
@@ -74,6 +66,26 @@ var
 procedure InitializeWizard;
 begin
   RuntimeProgress := CreateOutputMarqueeProgressPage('Microsoft Edge WebView2', RuntimeAction);
+end;
+
+procedure RemoveOldBrand(Name: String);
+begin
+  DeleteFile(ExpandConstant('{app}\') + Name + '.exe');
+  DeleteFile(ExpandConstant('{app}\') + Name + '.dll');
+  DeleteFile(ExpandConstant('{app}\') + Name + '.deps.json');
+  DeleteFile(ExpandConstant('{app}\') + Name + '.runtimeconfig.json');
+  DeleteFile(ExpandConstant('{userprograms}\') + Name + '\' + Name + '.lnk');
+  RemoveDir(ExpandConstant('{userprograms}\') + Name);
+  DeleteFile(ExpandConstant('{userdesktop}\') + Name + '.lnk');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    RemoveOldBrand('Markdown to Word');
+    RemoveOldBrand('QuillLatch');
+  end;
 end;
 
 function HasRuntimeIn(Root: Integer): Boolean;

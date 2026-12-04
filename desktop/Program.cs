@@ -4,7 +4,7 @@ namespace MarkdownToWord.Desktop;
 
 internal static partial class Program
 {
-    internal const string Title = "QuillLatch";
+    internal const string Title = "MdFlow";
     private const string InstanceName = @"Local\MarkdownToWord.AbdelhaiBenmoussa";
 
     [STAThread]

@@ -16,8 +16,8 @@ $registrations = @(
     @{ Key = "HKLM:\SOFTWARE\WOW6432Node\$client"; Root = $machine; Scope = @('--system-level') }
     @{ Key = "HKLM:\SOFTWARE\$client"; Root = $machine; Scope = @('--system-level') }
 )
-$installPath = Join-Path $env:RUNNER_TEMP 'QuillLatch-install-test'
-$app = Join-Path $installPath 'QuillLatch.exe'
+$installPath = Join-Path $env:RUNNER_TEMP 'MdFlow-install-test'
+$app = Join-Path $installPath 'MdFlow.exe'
 
 function Get-RuntimeVersion($Registration) {
     $value = Get-ItemPropertyValue -LiteralPath $Registration.Key -Name 'pv' -ErrorAction SilentlyContinue
@@ -80,8 +80,8 @@ if (!(Test-Path -LiteralPath $app) -or !(Test-Runtime)) { throw 'Compact setup d
 if ($OnlineOnly) { return }
 
 Remove-RunnerRuntime
-$installPath = Join-Path $env:RUNNER_TEMP 'QuillLatch-offline-install-test'
-$app = Join-Path $installPath 'QuillLatch.exe'
+$installPath = Join-Path $env:RUNNER_TEMP 'MdFlow-offline-install-test'
+$app = Join-Path $installPath 'MdFlow.exe'
 $adapters = @(Get-NetAdapter | Where-Object Status -eq 'Up')
 if (!$adapters) { throw 'No active network adapter to disconnect for offline testing.' }
 Write-Output 'Disconnecting the test VM for the offline cases.'

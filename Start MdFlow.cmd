@@ -4,7 +4,7 @@ cd /d "%~dp0"
 if exist "%~dp0runtime\python\python.exe" goto portable
 where python >nul 2>nul
 if errorlevel 1 (
-  echo Python is required to start QuillLatch.
+  echo Python is required to start MdFlow.
   pause
   exit /b 1
 )

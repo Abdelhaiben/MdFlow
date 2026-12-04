@@ -1,110 +1,140 @@
 const checkInterval = 12 * 60 * 60 * 1000;
 const settingsKey = "markdown-to-word:v1:updates";
 
-export function setupUpdates({ request, readStorage }) {
+export function setupUpdates({ request, readStorage, downloadFile, prepareDrafts, releaseDrafts }) {
   const get = id => document.getElementById(id);
-  const automatic = get("automatic-updates"), check = get("check-updates");
-  const status = get("updates-status"), notice = get("update-notice");
-  const release = get("update-release"), settingsRelease = get("settings-update-release");
-  let enabled = false;
+  const automatic = get("automatic-updates");
+  const check = get("check-updates");
+  const notice = get("update-notice");
+  const later = get("dismiss-update");
+  const update = get("update-now");
+  const settingsUpdate = get("settings-update-now");
+  const detail = get("update-detail");
+  const progress = get("update-progress");
+  const settingsStatus = get("updates-status");
+  const desktop = window.chrome?.webview;
+  let started = false;
+  let portable = false;
   let checking = false;
+  let installing = false;
+  let deferred = false;
   let lastCheck = 0;
-  let installedVersion;
-  let dismissed;
   let available;
-  let timer;
 
   function save() {
     try {
-      localStorage.setItem(settingsKey, JSON.stringify({
-        automatic: automatic.checked, installedVersion, lastCheck, dismissed, available: available?.version,
-      }));
+      localStorage.setItem(settingsKey, JSON.stringify({ automatic: automatic.checked }));
     } catch {
-      status.textContent = "Update preferences couldn’t be saved on this device.";
+      settingsStatus.textContent = "Update preferences couldn’t be saved on this device.";
     }
   }
 
   function render() {
-    settingsRelease.hidden = !available;
-    notice.hidden = !available || dismissed === available.version;
-    if (!available) return;
-    get("update-message").textContent = `QuillLatch ${available.version} is available`;
-    release.href = available.url;
-    settingsRelease.href = available.url;
+    settingsUpdate.hidden = !available;
+    notice.hidden = !available || deferred;
+    update.disabled = settingsUpdate.disabled = later.disabled = installing;
+    check.disabled = checking || installing;
+    if (available) get("update-message").textContent = "MdFlow " + available.version + " is available";
+  }
+
+  function report(text, percent = null) {
+    detail.textContent = settingsStatus.textContent = text;
+    detail.hidden = !text;
+    progress.hidden = percent === null;
+    if (percent !== null) progress.value = percent;
   }
 
   async function checkLatest(manual = false) {
-    if (checking) return;
+    if (checking || installing) return;
     checking = true;
-    check.disabled = true;
-    if (manual) status.textContent = "Checking GitHub…";
+    render();
+    if (manual) report("Checking for updates…");
     try {
-      const response = await request("check-update", {});
-      const result = await response.json();
+      const result = await (await request("check-update", {})).json();
       if (result.status === "available") {
+        if (available?.version !== result.version) deferred = false;
         available = result;
-        render();
-        status.textContent = `Version ${result.version} is ready to download.`;
+        report(portable ? "Download the portable ZIP and extract it to update." : "");
       } else if (result.status === "current") {
         available = null;
-        render();
-        status.textContent = "QuillLatch is up to date.";
+        if (manual) report("MdFlow is up to date.");
       } else if (manual) {
-        status.textContent = "GitHub couldn’t be checked. Try again later.";
+        report("Couldn’t check for updates. Try again later.");
       }
     } catch {
-      if (manual) status.textContent = "Couldn’t check for updates. Try again later.";
+      if (manual) report("Couldn’t check for updates. Try again later.");
     } finally {
-      checking = false;
-      check.disabled = false;
       lastCheck = Date.now();
-      save();
+      checking = false;
+      render();
     }
   }
 
   function checkIfDue() {
-    const elapsed = Date.now() - lastCheck;
-    if (automatic.checked && document.visibilityState === "visible" && (elapsed < 0 || elapsed >= checkInterval)) {
-      checkLatest();
+    if (automatic.checked && document.visibilityState === "visible" && Date.now() - lastCheck >= checkInterval) {
+      void checkLatest();
     }
   }
 
-  function schedule() {
-    clearInterval(timer);
-    if (!automatic.checked) return;
-    checkIfDue();
-    timer = setInterval(checkIfDue, 5 * 60 * 1000);
+  async function apply() {
+    if (!available || installing || checking) return;
+    installing = true;
+    deferred = false;
+    render();
+    if (!portable && desktop) {
+      report("Preparing the update…");
+      desktop.postMessage({ type: "update-now", version: available.version });
+      return;
+    }
+    try {
+      if (!portable) throw new Error("Open the installed MdFlow window to update.");
+      const version = available.version;
+      report("Downloading and verifying the portable ZIP…");
+      const response = await request("download-update", { version });
+      downloadFile(await response.blob(), "MdFlow-Portable-" + version + "-win-x64.zip", false);
+      report("ZIP download started. Extract it and open Start MdFlow.cmd.");
+    } catch (error) {
+      report(error.message);
+    } finally {
+      installing = false;
+      render();
+    }
   }
+
+  desktop?.addEventListener("message", async ({ data }) => {
+    if (data?.type === "prepare-update-drafts") {
+      let ready = false;
+      try { ready = await prepareDrafts(); }
+      finally { desktop.postMessage({ type: "update-draft-ready", ready }); }
+      return;
+    }
+    if (data?.type !== "update-state") return;
+    installing = data.state === "busy";
+    report(data.text, data.percent ?? null);
+    if (!installing) releaseDrafts();
+    render();
+  });
 
   check.onclick = () => checkLatest(true);
   automatic.onchange = () => {
     save();
-    schedule();
+    if (automatic.checked) void checkLatest();
   };
-  get("dismiss-update").onclick = () => {
-    dismissed = available?.version;
-    save();
+  later.onclick = () => {
+    deferred = true;
     render();
-    get("settings").focus();
   };
+  update.onclick = settingsUpdate.onclick = apply;
 
-  return function start(version) {
-    if (enabled || typeof version !== "string") return;
-    enabled = true;
-    installedVersion = version;
-    const preferences = readStorage(settingsKey);
-    automatic.checked = preferences.automatic !== false;
-    dismissed = preferences.dismissed;
-    if (preferences.installedVersion === version) {
-      lastCheck = Number.isFinite(preferences.lastCheck) ? preferences.lastCheck : 0;
-      if (typeof preferences.available === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(preferences.available)) {
-        available = { version: preferences.available, url: `https://github.com/Abdelhaiben/QuillLatch/releases/tag/v${preferences.available}` };
-        render();
-      }
-    }
-    get("app-version").textContent = `Version ${version}`;
+  return function start({ version, portable: edition }) {
+    if (started || typeof version !== "string") return;
+    started = true;
+    portable = edition === true;
+    automatic.checked = readStorage(settingsKey).automatic !== false;
+    get("app-version").textContent = "Version " + version;
     get("app-updates").hidden = false;
     document.addEventListener("visibilitychange", checkIfDue);
-    schedule();
+    setInterval(checkIfDue, 5 * 60 * 1000);
+    if (automatic.checked) void checkLatest();
   };
 }
