@@ -21,8 +21,12 @@ CloseApplications=no
 SetupIconFile=app.ico
 WizardStyle=modern
 OutputDir={#OutputDirectory}
-OutputBaseFilename=QuillLatch-Setup-{#AppVersion}-win-x64
+OutputBaseFilename={#InstallerName}
+#ifdef CompactSetup
+Compression=lzma2/max
+#else
 Compression=lzma2/fast
+#endif
 SolidCompression=yes
 
 [Tasks]
@@ -54,13 +58,31 @@ Type: filesandordirs; Name: "{app}\app\__pycache__"
 [Code]
 const
   WebViewClient = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+#ifdef CompactSetup
+  RuntimeAction = 'Downloading and installing Microsoft Edge WebView2 Runtime.';
+  RuntimeSource = 'the Microsoft Evergreen Bootstrapper';
+  RuntimeRecovery = 'Connect to the internet and run Compact setup again, or use Full offline setup from the QuillLatch release page.';
+#else
+  RuntimeAction = 'Installing Microsoft Edge WebView2 Runtime.';
+  RuntimeSource = 'the bundled offline installer';
+  RuntimeRecovery = 'Restart Windows and try Full offline setup again.';
+#endif
+
+var
+  RuntimeProgress: TOutputMarqueeProgressWizardPage;
+
+procedure InitializeWizard;
+begin
+  RuntimeProgress := CreateOutputMarqueeProgressPage('Microsoft Edge WebView2', RuntimeAction);
+end;
 
 function HasRuntimeIn(Root: Integer): Boolean;
 var
   Version: String;
+  PackedVersion: Int64;
 begin
   Result := RegQueryStringValue(Root, WebViewClient, 'pv', Version) and
-    (Version <> '') and (Version <> '0.0.0.0');
+    StrToVersion(Version, PackedVersion) and (PackedVersion > 0);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -74,13 +96,26 @@ begin
     Exit;
   end;
 
-  Log('Installing Microsoft Edge WebView2 Runtime from the bundled offline installer.');
-  ExtractTemporaryFile('WebView2RuntimeSetup.exe');
-  if not Exec(ExpandConstant('{tmp}\WebView2RuntimeSetup.exe'), '/silent /install', '', SW_HIDE,
-      ewWaitUntilTerminated, ExitCode) then
-    Result := 'Windows could not start the bundled Microsoft Edge WebView2 Runtime setup. Error ' + IntToStr(ExitCode) + '.'
-  else if HasRuntimeIn(HKCU) or HasRuntimeIn(HKLM32) or HasRuntimeIn(HKLM64) then
-    NeedsRestart := ExitCode = 3010
-  else
-    Result := 'The bundled Microsoft Edge WebView2 Runtime could not be installed. Error ' + IntToStr(ExitCode) + '.';
+  Log('Installing Microsoft Edge WebView2 Runtime using ' + RuntimeSource + '.');
+  if not WizardSilent then
+  begin
+    RuntimeProgress.Show;
+    RuntimeProgress.Animate;
+  end;
+  try
+    ExtractTemporaryFile('WebView2RuntimeSetup.exe');
+    if not Exec(ExpandConstant('{tmp}\WebView2RuntimeSetup.exe'), '/silent /install', '', SW_HIDE,
+        ewWaitUntilTerminated, ExitCode) then
+      Result := 'Windows could not start Microsoft Edge WebView2 setup.'
+    else if HasRuntimeIn(HKCU) or HasRuntimeIn(HKLM32) or HasRuntimeIn(HKLM64) then
+    begin
+      if ExitCode = 3010 then NeedsRestart := True;
+    end
+    else
+      Result := 'Microsoft Edge WebView2 Runtime could not be installed.';
+  finally
+    if not WizardSilent then RuntimeProgress.Hide;
+  end;
+  if Result <> '' then
+    Result := Result + ' Error ' + IntToStr(ExitCode) + '. ' + RuntimeRecovery;
 end;

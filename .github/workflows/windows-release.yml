@@ -33,12 +33,18 @@ jobs:
           python scripts/package_windows.py
           $compiler = Join-Path $([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe'
           $runtime = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+          $bootstrapper = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2Setup.exe'
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124701' -OutFile $runtime
-          python scripts/package_desktop.py --iscc $compiler --webview2 $runtime --portable "dist/QuillLatch-Portable-$version-win-x64.zip"
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
+          python scripts/package_desktop.py --iscc $compiler --webview2 $runtime --webview2-bootstrapper $bootstrapper --portable "dist/QuillLatch-Portable-$version-win-x64.zip"
           python -m zipfile -t "dist/QuillLatch-Portable-$version-win-x64.zip"
-          $installer = "dist/QuillLatch-Setup-$version-win-x64.exe"
-          $expected = (Get-Content "$installer.sha256" -Raw).Split(' ')[0]
-          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ine $expected) { throw 'Installer checksum mismatch.' }
+          $full = "dist/QuillLatch-Setup-$version-win-x64.exe"
+          $compact = "dist/QuillLatch-Setup-Compact-$version-win-x64.exe"
+          foreach ($installer in $full, $compact) {
+            $expected = (Get-Content "$installer.sha256" -Raw).Split(' ')[0]
+            if ((Get-FileHash $installer -Algorithm SHA256).Hash -ine $expected) { throw "Installer checksum mismatch for $installer." }
+          }
+          if ((Get-Item -LiteralPath $compact).Length -ge 120000000) { throw 'Compact installer must be under 120 MB.' }
       - name: Attach builds to the release draft
         shell: pwsh
         env:
@@ -46,6 +52,21 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $installer = "dist/QuillLatch-Setup-$version-win-x64.exe"
-          gh release create $env:GITHUB_REF_NAME $installer "$installer.sha256" "dist/QuillLatch-Portable-$version-win-x64.zip" `
-            --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "QuillLatch $version" --generate-notes
+          $full = "dist/QuillLatch-Setup-$version-win-x64.exe"
+          $compact = "dist/QuillLatch-Setup-Compact-$version-win-x64.exe"
+          $portable = "dist/QuillLatch-Portable-$version-win-x64.zip"
+          $downloads = @(
+            "$compact#Compact setup (Windows x64, recommended)"
+            "$full#Full offline setup (Windows x64)"
+            "$portable#Portable ZIP (Windows x64)"
+            "$compact.sha256#Compact setup SHA-256"
+            "$full.sha256#Full offline setup SHA-256"
+          )
+          gh release create $env:GITHUB_REF_NAME @downloads --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "QuillLatch $version" `
+            --notes 'Choose **Compact setup** for most PCs. It needs internet during setup only if Microsoft Edge WebView2 is missing. **Full offline setup** includes WebView2. **Portable ZIP** runs from an extracted folder.' --generate-notes
+      - name: Verify WebView2 setup paths on the disposable runner
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./tests/verify-windows-setup.ps1 -Compact "dist/QuillLatch-Setup-Compact-$version-win-x64.exe" -Full "dist/QuillLatch-Setup-$version-win-x64.exe"

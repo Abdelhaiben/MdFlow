@@ -1,4 +1,4 @@
-"""Build the offline Windows desktop installer and its SHA-256 checksum."""
+"""Build both Windows desktop installers and their SHA-256 checksums."""
 
 import argparse
 import json
@@ -13,8 +13,11 @@ from zipfile import ZipFile
 from package_windows import APP_NAME, PACKAGE_ROOT, ROOT, application_files, build as build_portable, sha256
 
 
-def verify_webview2(path):
-    if not path.is_file() or path.stat().st_size < 100 * 1024 * 1024:
+def verify_webview2(path, *, compact):
+    size = path.stat().st_size if path.is_file() else 0
+    if compact and not 0 < size < 10 * 1024 * 1024:
+        raise ValueError("Supply Microsoft's Evergreen Bootstrapper for the compact installer.")
+    if not compact and size < 100 * 1024 * 1024:
         raise ValueError("Supply Microsoft's x64 Evergreen Standalone Installer for offline deployment.")
     command = (
         "$ErrorActionPreference = 'Stop'; "
@@ -27,7 +30,7 @@ def verify_webview2(path):
         env={**os.environ, "MDWORD_WEBVIEW_INSTALLER": str(path)},
     )
     if result.returncode:
-        raise ValueError("The offline WebView2 installer must have a valid Microsoft Corporation signature.")
+        raise ValueError(f"{path.name} must have a valid Microsoft Corporation signature.")
 
 
 def stage_app(destination, portable, stage):
@@ -74,6 +77,7 @@ def add_dotnet_notices(publish):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--webview2", required=True, type=Path, help="Microsoft x64 Evergreen Standalone Installer")
+    parser.add_argument("--webview2-bootstrapper", required=True, type=Path, help="Microsoft Evergreen Bootstrapper")
     parser.add_argument("--dotnet", default="dotnet", help=".NET 10 SDK command or dotnet.exe path")
     parser.add_argument("--iscc", default="ISCC.exe", help="Inno Setup 6.7 compiler command or path")
     parser.add_argument("--portable", type=Path, help="reuse runtimes from a trusted portable archive built by this project")
@@ -83,7 +87,9 @@ def main():
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         parser.error("Set a numeric major.minor.patch release version in package.json.")
     webview2 = args.webview2.resolve()
-    verify_webview2(webview2)
+    bootstrapper = args.webview2_bootstrapper.resolve()
+    verify_webview2(webview2, compact=False)
+    verify_webview2(bootstrapper, compact=True)
 
     cache = ROOT / ".package-cache"
     output = ROOT / "dist"
@@ -105,19 +111,27 @@ def main():
         add_dotnet_notices(publish)
         (publish / "app").mkdir()
         stage_app(publish / "app", portable, stage)
-        subprocess.run([
-            args.iscc, "/Qp", f"/DAppVersion={version}", f"/DPublishDirectory={publish}",
-            f"/DWebViewInstaller={webview2}", f"/DOutputDirectory={stage}",
-            str(ROOT / "desktop" / "installer.iss"),
-        ], check=True)
+        artifacts = []
+        for runtime, variant, options in (
+            (webview2, "", []),
+            (bootstrapper, "-Compact", ["/DCompactSetup"]),
+        ):
+            name = f"{APP_NAME}-Setup{variant}-{version}-win-x64.exe"
+            subprocess.run([
+                args.iscc, "/Qp", f"/DAppVersion={version}", f"/DPublishDirectory={publish}",
+                f"/DWebViewInstaller={runtime}", f"/DOutputDirectory={stage}",
+                f"/DInstallerName={Path(name).stem}", *options,
+                str(ROOT / "desktop" / "installer.iss"),
+            ], check=True)
+            installer = stage / name
+            checksum = stage / f"{name}.sha256"
+            checksum.write_text(f"{sha256(installer)}  {name}\n", encoding="ascii", newline="\n")
+            artifacts.extend((installer, checksum))
 
-        name = f"{APP_NAME}-Setup-{version}-win-x64.exe"
-        installer = stage / name
-        checksum = stage / f"{name}.sha256"
-        checksum.write_text(f"{sha256(installer)}  {name}\n", encoding="ascii", newline="\n")
-        installer.replace(output / installer.name)
-        checksum.replace(output / checksum.name)
-    print(f"Desktop installer: {output / name}")
+        for artifact in artifacts:
+            artifact.replace(output / artifact.name)
+            if artifact.suffix == ".exe":
+                print(f"Desktop installer: {output / artifact.name}")
 
 
 if __name__ == "__main__":

@@ -1,31 +1,36 @@
 # Windows desktop releases
 
-## Build the offline setup
+## Build the Windows downloads
 
-Use x64 Windows with Python 3.11 or newer, Node.js 22.13 or newer, the .NET 10 SDK, and Inno Setup 6.7. Download Microsoft's x64 **Evergreen Standalone Installer** from the [WebView2 download page](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download). The standalone installer supplies the full runtime for offline installation. The build verifies its Microsoft Authenticode signature.
+Use x64 Windows with Python 3.11 or newer, Node.js 22.13 or newer, the .NET 10 SDK, and Inno Setup 6.7. Download the x64 **Evergreen Standalone Installer** and **Evergreen Bootstrapper** from the [WebView2 download page](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download). The build verifies the Microsoft Authenticode signature of both executables.
 
 Update the version in `package.json` and `package-lock.json`, then run the following commands from the repository root. Adjust the paths for your installed compiler and downloaded Microsoft installer.
 
 ```powershell
 npm ci
 npm run build
+python scripts/package_windows.py
 python scripts/package_desktop.py `
   --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-  --webview2 "C:\Downloads\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+  --webview2 "C:\Downloads\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" `
+  --webview2-bootstrapper "C:\Downloads\MicrosoftEdgeWebView2Setup.exe" `
+  --portable "dist\QuillLatch-Portable-<version>-win-x64.zip"
 ```
 
-Use `--dotnet` if `dotnet.exe` is outside `PATH`. The first build can need internet access to restore dependencies and fetch Python and Pandoc. You can supply `--portable` with a trusted archive produced by `scripts/package_windows.py` to reuse those bundled runtimes. The build packages the current editor files. The installer itself has no download step.
+Replace `<version>` with the value in `package.json`. Use `--dotnet` if `dotnet.exe` is outside `PATH`. The first build can need internet access to restore dependencies and fetch Python and Pandoc. The desktop build reuses the portable archive’s runtimes and packages the current editor files.
 
 ## Verify and share
 
-Push a tag matching the version in `package.json`, such as `v2.4.0`. The **Build Windows release** GitHub Actions workflow builds and checks the Windows downloads and attaches them to a draft. Verify the files and edit the notes before publishing. The in-app notifier checks stable published releases with an uploaded installer or portable archive for the current edition.
+Push a tag matching the version in `package.json`, such as `v2.4.1`. The **Build Windows release** workflow attaches both checked installers and the portable build to a draft, then verifies the WebView2 setup paths on a disposable Windows runner. Review the checks, asset sizes, and release notes before publishing. The in-app notifier checks stable published releases with an uploaded installer or portable archive for the current edition.
 
-On a clean Windows x64 virtual machine, disable networking and run setup from a standard user account. Confirm Start menu launch, optional desktop shortcut, both editors, download, and PDF Page View with Chrome or Edge installed. Enable draft saving, close and reopen the app, and verify the draft. Install a newer version over that copy, verify the draft again, then check that uninstall removes the app and shortcut. Keep the test VM without WebView2 before its first install to exercise the bundled runtime.
+Test from a standard user account on a clean Windows x64 virtual machine. With WebView2 missing and networking disabled, confirm that compact setup explains how to retry before it writes any app files. Use separate snapshots to test that full setup installs WebView2 offline and compact setup downloads WebView2 online. With WebView2 present, confirm that compact setup works offline.
+
+Confirm Start menu launch, both editors, Word export, and PDF Page View with Chrome or Edge installed. Enable draft saving, install over an older version, and verify that drafts and preferences survive. Check that uninstall removes the app and its shortcuts.
 
 For a local build, create a draft for the matching version tag and attach the following files from `dist/`:
 
-- `QuillLatch-Setup-<version>-win-x64.exe`
-- `QuillLatch-Setup-<version>-win-x64.exe.sha256`
+- `QuillLatch-Setup-Compact-<version>-win-x64.exe` and its `.sha256`
+- `QuillLatch-Setup-<version>-win-x64.exe` and its `.sha256`
 - `QuillLatch-Portable-<version>-win-x64.zip`, built with `python scripts/package_windows.py`
 
-The checksum covers the exact executable being distributed. If you sign the setup with a Windows code-signing certificate, regenerate the checksum after signing. The default build produces an unsigned app installer, so Windows SmartScreen may show a warning. The bundled Microsoft WebView2 installer retains its Microsoft signature.
+Each checksum covers the exact executable being distributed. If you sign either setup with a Windows code-signing certificate, regenerate its checksum after signing. The default build produces unsigned app installers, so Windows SmartScreen may show a warning. The bundled WebView2 executables retain their Microsoft signatures.

@@ -1,20 +1,51 @@
 # QuillLatch
 
-QuillLatch edits Markdown and Word documents on Windows. Preview a draft as you write, export it to Word or PDF, or convert a folder of files in one go. Your documents stay on your device.
+Turn Markdown from ChatGPT into an editable Word document. QuillLatch gives you a live preview, a Word editor for final touches, and PDF export. Your documents stay on your device.
 
 [**Download for Windows**](https://github.com/Abdelhaiben/QuillLatch/releases/latest)
 
 ![QuillLatch showing Markdown and a live Word preview](.github/assets/workspace.png)
 
-## Install
+## From chat to Word
 
-Run the setup executable on 64-bit Windows 10 (22H2) or Windows 11. Setup works offline and adds QuillLatch to the Start menu. For the portable edition, extract the ZIP and double-click **Start QuillLatch.cmd**. Keep the launcher open while you work.
+1. Ask ChatGPT, Claude, or Gemini for a Markdown version of a reply you want to share.
+2. Copy it into **Markdown** in QuillLatch. Check the preview, then choose a template or **No template**.
+3. Choose **Export → Word** to save a `.docx`. Use **Open in Word editor** if you’d like to revise the formatted document first.
+
+<details>
+<summary>Try it with a meeting recap</summary>
+
+```markdown
+# Friday project recap
+
+## Next steps
+
+- [x] Review the first draft
+- [ ] Send the notes to the team
+
+| Item | Owner |
+| --- | --- |
+| Draft slides | Sam |
+| Share the summary | Alex |
+```
+
+</details>
+
+## Download options
+
+All three downloads run on x64 Windows 10 (22H2) and Windows 11. Both installers add QuillLatch to the Start menu.
+
+| Download | Approx. size | When to use it |
+| --- | ---: | --- |
+| **Compact setup** | 87 MB | Recommended. Setup uses the existing WebView2 Runtime or downloads it from Microsoft if needed. |
+| **Full offline setup** | 398 MB | Installs entirely offline and includes the WebView2 Runtime. |
+| **Portable ZIP** | 66 MB | Extract the ZIP, double-click **Start QuillLatch.cmd**, and leave the launcher open while you work. |
 
 Chrome or Edge enables PDF export and Page View. With Microsoft Word installed, the Converter can preserve the layout of eligible DOCX files when exporting to PDF, RTF, or ODT.
 
 ## Working with drafts
 
-Switch between **Markdown** and **Word editor** to continue writing in either format. Pick a Word template or **No template** before exporting. Turn on **Remember draft on this device** to keep drafts between sessions. **History** holds up to 15 recovery versions.
+Turn on **Remember draft on this device** to keep drafts between sessions. **History** holds up to 15 recovery versions. Use **Converter** to convert multiple files in one go.
 
 The desktop and portable editions each keep their own workspace. Desktop drafts and custom templates live in `%LOCALAPPDATA%\Markdown to Word\WebView2` and carry over when you upgrade.
 
