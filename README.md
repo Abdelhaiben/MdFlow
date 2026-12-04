@@ -39,7 +39,7 @@ All three downloads run on x64 Windows 10 (22H2) and Windows 11. Both installers
 | --- | ---: | --- |
 | **Compact setup** | 87 MB | Recommended. Setup uses the existing WebView2 Runtime or downloads it from Microsoft if needed. |
 | **Full offline setup** | 398 MB | Installs entirely offline and includes the WebView2 Runtime. |
-| **Portable ZIP** | 66 MB | Extract the ZIP, double-click **Start QuillLatch.cmd**, and leave the launcher open while you work. |
+| **Portable ZIP** | 67 MB | Extract the ZIP, double-click **Start QuillLatch.cmd**, and leave the launcher open while you work. |
 
 Chrome or Edge enables PDF export and Page View. With Microsoft Word installed, the Converter can preserve the layout of eligible DOCX files when exporting to PDF, RTF, or ODT.
 

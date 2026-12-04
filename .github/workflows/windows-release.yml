@@ -3,6 +3,11 @@ name: Build Windows release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag to verify
+        required: true
 
 permissions:
   contents: write
@@ -16,10 +21,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        if: github.event_name == 'push'
         with:
           dotnet-version: '10.0.404'
           skip-lts-prepass: true
       - name: Test and package QuillLatch
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -46,6 +53,7 @@ jobs:
           }
           if ((Get-Item -LiteralPath $compact).Length -ge 120000000) { throw 'Compact installer must be under 120 MB.' }
       - name: Attach builds to the release draft
+        if: github.event_name == 'push'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,9 +72,23 @@ jobs:
           )
           gh release create $env:GITHUB_REF_NAME @downloads --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "QuillLatch $version" `
             --notes 'Choose **Compact setup** for most PCs. It needs internet during setup only if Microsoft Edge WebView2 is missing. **Full offline setup** includes WebView2. **Portable ZIP** runs from an extracted folder.' --generate-notes
+      - name: Download the draft installers for a verification retry
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Enter a release tag such as v2.4.1.' }
+          $version = $env:RELEASE_TAG.Substring(1)
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --dir dist `
+            --pattern "QuillLatch-Setup-$version-win-x64.exe" --pattern "QuillLatch-Setup-Compact-$version-win-x64.exe"
       - name: Verify WebView2 setup paths on the disposable runner
         shell: pwsh
         timeout-minutes: 12
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $version = $env:RELEASE_TAG.Substring(1)
           ./tests/verify-windows-setup.ps1 -Compact "dist/QuillLatch-Setup-Compact-$version-win-x64.exe" -Full "dist/QuillLatch-Setup-$version-win-x64.exe"

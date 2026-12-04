@@ -45,7 +45,9 @@ function Remove-RunnerRuntime {
         }
         $arguments = @('--uninstall', '--msedgewebview', '--force-uninstall') + $registration.Scope
         $process = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
-        if ($process.ExitCode -ne 0) { throw "WebView2 maintenance exited with $($process.ExitCode)." }
+        if ($process.ExitCode -notin 0, 19 -or (Test-Path -LiteralPath (Join-Path $registration.Root "$version\msedgewebview2.exe"))) {
+            throw "WebView2 maintenance did not remove version $version. Exit $($process.ExitCode)."
+        }
     }
     if (Test-Runtime) { throw 'WebView2 is still registered on the test runner.' }
 }
