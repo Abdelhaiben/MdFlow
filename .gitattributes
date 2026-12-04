@@ -1,0 +1,3 @@
+app/web/editor.bundle.js linguist-generated
+app/web/vendor/** linguist-vendored
+app/vendor/** linguist-vendored

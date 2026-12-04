@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
-from updates import UpdateChecker, release_result
+from app.updates import UpdateChecker, release_result
 
 
 def release(tag="v2.10.0", asset="QuillLatch-Setup-2.10.0-win-x64.exe"):
@@ -31,7 +31,7 @@ class ReleaseResultTests(unittest.TestCase):
             with self.subTest(candidate=candidate), self.assertRaises(ValueError):
                 release_result(candidate, "2.9.0", portable=False)
 
-    @patch("updates.fetch_release", side_effect=URLError("offline"))
+    @patch("app.updates.fetch_release", side_effect=URLError("offline"))
     def test_offline_checks_fail_quietly_and_share_the_short_cache(self, fetch):
         checker = UpdateChecker("2.9.0", portable=False)
         self.assertEqual(checker.check(), {"status": "unavailable"})

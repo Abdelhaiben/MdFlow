@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 APP_NAME = "QuillLatch"
 LAUNCHER = f"Start {APP_NAME}.cmd"
 PYTHON_VERSION = "3.14.10"
@@ -26,12 +26,25 @@ PYTHON_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea415
 PANDOC_SHA256 = "c97542f2800f446e788d9f74237856d995421ad1bb3cc8324286840c5f272d3a"
 
 APP_FILES = (
-    LAUNCHER, "app.py", "export_options.py", "pdf_text.py", "template_profiles.py", "updates.py", "package.json",
-    "word_conversion.py", "word_layout.py", "convert-word.ps1", "local-content.lua", "index.html",
-    "styles.css", "document.css", "editor.bundle.js", "icon.svg", "reference.docx",
-    "reference-business.docx", "reference-academic.docx", "THIRD_PARTY_NOTICES.txt", "README.md",
+    "app.py", "export_options.py", "pdf_text.py", "template_profiles.py", "updates.py", "word_conversion.py", "word_layout.py",
+    "resources/convert-word.ps1", "resources/local-content.lua", "resources/templates/reference.docx",
+    "resources/templates/reference-business.docx", "resources/templates/reference-academic.docx",
+    "web/index.html", "web/styles.css", "web/document.css", "web/editor.bundle.js", "web/icon.svg",
 )
 PACKAGE_ROOT = PurePosixPath(APP_NAME)
+
+
+def application_files():
+    app = ROOT / "app"
+    for name in APP_FILES:
+        yield app / name, PurePosixPath(name)
+    for directory in ("vendor", "web/vendor"):
+        for path in sorted((app / directory).iterdir()):
+            if path.is_file():
+                yield path, PurePosixPath(directory) / path.name
+    for name in ("package.json", "README.md"):
+        yield ROOT / name, PurePosixPath(name)
+    yield ROOT / "docs" / "THIRD_PARTY_NOTICES.txt", PurePosixPath("THIRD_PARTY_NOTICES.txt")
 
 
 def sha256(path):
@@ -93,11 +106,9 @@ def build(output, cache):
         staged = Path(temporary.name)
     try:
         with ZipFile(staged, "w", ZIP_DEFLATED, compresslevel=4) as package:
-            for name in APP_FILES:
-                package.write(ROOT / name, str(PACKAGE_ROOT / name))
-            for path in sorted((ROOT / "vendor").iterdir()):
-                if path.is_file():
-                    package.write(path, str(PACKAGE_ROOT / "vendor" / path.name))
+            package.write(ROOT / LAUNCHER, str(PACKAGE_ROOT / LAUNCHER))
+            for source, name in application_files():
+                package.write(source, str(PACKAGE_ROOT / name))
             add_runtime(package, python, "python", "python.exe")
             add_runtime(package, pandoc, "pandoc", "pandoc.exe")
             package.write(pandoc_source, str(PACKAGE_ROOT / "runtime" / SOURCE_NAME), compress_type=ZIP_STORED)

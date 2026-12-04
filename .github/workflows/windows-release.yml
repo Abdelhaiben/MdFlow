@@ -30,11 +30,11 @@ jobs:
           python -m unittest discover -s tests
           npm ci
           npm run build
-          python package_windows.py
+          python scripts/package_windows.py
           $compiler = Join-Path $([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe'
           $runtime = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124701' -OutFile $runtime
-          python package_desktop.py --iscc $compiler --webview2 $runtime --portable "dist/QuillLatch-Portable-$version-win-x64.zip"
+          python scripts/package_desktop.py --iscc $compiler --webview2 $runtime --portable "dist/QuillLatch-Portable-$version-win-x64.zip"
           python -m zipfile -t "dist/QuillLatch-Portable-$version-win-x64.zip"
           $installer = "dist/QuillLatch-Setup-$version-win-x64.exe"
           $expected = (Get-Content "$installer.sha256" -Raw).Split(' ')[0]

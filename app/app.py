@@ -32,11 +32,14 @@ from word_layout import format_word_document
 
 
 ROOT = Path(__file__).resolve().parent
+MANIFEST = ROOT / "package.json"
+if not MANIFEST.is_file():
+    MANIFEST = ROOT.parent / "package.json"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 18765
 APP_ID = "markdown-to-word"
 APP_NAME = "QuillLatch"
-APP_VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+APP_VERSION = json.loads(MANIFEST.read_text(encoding="utf-8"))["version"]
 APP_PROTOCOL = 10
 MARKDOWN_LIMIT = 2 * 1024 * 1024
 RICH_LIMIT = 22 * 1024 * 1024
@@ -48,15 +51,15 @@ MARKDOWN_WRITER = "gfm+definition_lists+subscript+superscript-tex_math_gfm+tex_m
 WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 WORD_MAIN_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 STATIC_FILES = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
-    "/document.css": ("document.css", "text/css; charset=utf-8"),
-    "/editor.bundle.js": ("editor.bundle.js", "text/javascript; charset=utf-8"),
-    "/icon.svg": ("icon.svg", "image/svg+xml"),
-    "/vendor/pdf.min.mjs": ("vendor/pdf.min.mjs", "text/javascript; charset=utf-8"),
-    "/vendor/pdf.worker.min.mjs": ("vendor/pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
-    "/vendor/dm-sans-latin.woff2": ("vendor/dm-sans-latin.woff2", "font/woff2"),
+    "/": ("web/index.html", "text/html; charset=utf-8"),
+    "/index.html": ("web/index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("web/styles.css", "text/css; charset=utf-8"),
+    "/document.css": ("web/document.css", "text/css; charset=utf-8"),
+    "/editor.bundle.js": ("web/editor.bundle.js", "text/javascript; charset=utf-8"),
+    "/icon.svg": ("web/icon.svg", "image/svg+xml"),
+    "/vendor/pdf.min.mjs": ("web/vendor/pdf.min.mjs", "text/javascript; charset=utf-8"),
+    "/vendor/pdf.worker.min.mjs": ("web/vendor/pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
+    "/vendor/dm-sans-latin.woff2": ("web/vendor/dm-sans-latin.woff2", "font/woff2"),
 }
 EXPORTS = {
     "docx": ("docx", WORD_TYPE),
@@ -100,7 +103,7 @@ def convert(document, output_format, pandoc, template="modern", *,
         pandoc,
         f"--from={input_format}",
         f"--to={output_format}",
-        f"--lua-filter={ROOT / 'local-content.lua'}",
+        f"--lua-filter={ROOT / 'resources' / 'local-content.lua'}",
         "--syntax-highlighting=none",
         "--sandbox",
     ]
@@ -109,7 +112,7 @@ def convert(document, output_format, pandoc, template="modern", *,
     if output_format == "docx":
         command.append("--output=-")
         if template is not None:
-            command.append(f"--reference-doc={ROOT / WORD_TEMPLATES[template]}")
+            command.append(f"--reference-doc={ROOT / 'resources' / 'templates' / WORD_TEMPLATES[template]}")
     elif output_format == "odt":
         command.append("--output=-")
     elif output_format == "html5":
@@ -342,7 +345,7 @@ class ConverterHandler(BaseHTTPRequestHandler):
         file_name, content_type = resource
         payload = (ROOT / file_name).read_bytes()
         nonce = None
-        if file_name == "index.html":
+        if file_name == "web/index.html":
             nonce = secrets.token_urlsafe(18)
             payload = payload.replace(b"__EDITOR_STYLE_NONCE__", nonce.encode("ascii"))
         self.send_bytes(HTTPStatus.OK, payload, content_type, nonce)

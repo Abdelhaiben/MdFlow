@@ -8,7 +8,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -B "%~dp0app.py" %*
+python -B "%~dp0app\app.py" %*
 goto done
 
 :portable

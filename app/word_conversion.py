@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 WORD_OUTPUTS = {"pdf", "rtf", "odt"}
-SCRIPT = Path(__file__).resolve().with_name("convert-word.ps1")
+SCRIPT = Path(__file__).resolve().parent / "resources" / "convert-word.ps1"
 WORD_LOCK = Lock()
 OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 WORD_XML = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"

@@ -10,7 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from package_windows import APP_FILES, APP_NAME, LAUNCHER, PACKAGE_ROOT, ROOT, build as build_portable, sha256
+from package_windows import APP_NAME, PACKAGE_ROOT, ROOT, application_files, build as build_portable, sha256
 
 
 def verify_webview2(path):
@@ -47,13 +47,10 @@ def stage_app(destination, portable, stage):
             raise ValueError(f"The portable archive is missing {executable}.")
     (stage / runtime_root).rename(destination / "runtime")
 
-    for name in APP_FILES:
-        if name != LAUNCHER:
-            copy2(ROOT / name, destination / name)
-    (destination / "vendor").mkdir()
-    for path in sorted((ROOT / "vendor").iterdir()):
-        if path.is_file():
-            copy2(path, destination / "vendor" / path.name)
+    for source, name in application_files():
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copy2(source, target)
 
 
 def add_dotnet_notices(publish):

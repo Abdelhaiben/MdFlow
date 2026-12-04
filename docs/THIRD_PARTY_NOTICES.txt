@@ -1,7 +1,7 @@
 Licenses for packages bundled in the Markdown and Word editors
 
-The application also bundles diff and fflate and serves the PDF.js viewer and worker locally. Their licenses are in vendor/diff-LICENSE.txt, vendor/fflate-LICENSE.txt, and vendor/pdfjs-LICENSE.txt.
-The locally bundled DM Sans font is licensed under the SIL Open Font License in vendor/dm-sans-OFL.txt.
+The application also bundles diff and fflate and serves the PDF.js viewer and worker locally. Their licenses are in web/vendor/diff-LICENSE.txt, web/vendor/fflate-LICENSE.txt, and web/vendor/pdfjs-LICENSE.txt under the application folder.
+The locally bundled DM Sans font is licensed under the SIL Open Font License in web/vendor/dm-sans-OFL.txt.
 
 @codemirror/autocomplete 6.20.4
 MIT License

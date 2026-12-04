@@ -105,7 +105,7 @@ def document_html(fragment, title, template, paper=None, orientation=None, *, pa
                ".mdword-callout {padding:.4rem .8rem;border-inline-start:3px solid #555;background:#f2f2f2}")
         body_open = "<body><main>"
     else:
-        css = (ROOT / "document.css").read_text(encoding="utf-8")
+        css = (ROOT / "web" / "document.css").read_text(encoding="utf-8")
         body_open = f'<body class="export-body"><main class="document-content export-paper" data-template="{template}">'
     if profile:
         css += ('\n.document-content {'

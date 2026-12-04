@@ -4,17 +4,17 @@
 
 Use x64 Windows with Python 3.11 or newer, Node.js 22.13 or newer, the .NET 10 SDK, and Inno Setup 6.7. Download Microsoft's x64 **Evergreen Standalone Installer** from the [WebView2 download page](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download). The standalone installer supplies the full runtime for offline installation. The build verifies its Microsoft Authenticode signature.
 
-Update the version in `package.json` and `package-lock.json`, then run the following commands from the app source folder. Adjust the paths for your installed compiler and downloaded Microsoft installer.
+Update the version in `package.json` and `package-lock.json`, then run the following commands from the repository root. Adjust the paths for your installed compiler and downloaded Microsoft installer.
 
 ```powershell
 npm ci
 npm run build
-python package_desktop.py `
+python scripts/package_desktop.py `
   --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
   --webview2 "C:\Downloads\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 ```
 
-Use `--dotnet` if `dotnet.exe` is outside `PATH`. The first build can need internet access to restore dependencies and fetch Python and Pandoc. You can supply `--portable` with a trusted archive produced by `package_windows.py` to reuse those bundled runtimes. The build packages the current editor files. The installer itself has no download step.
+Use `--dotnet` if `dotnet.exe` is outside `PATH`. The first build can need internet access to restore dependencies and fetch Python and Pandoc. You can supply `--portable` with a trusted archive produced by `scripts/package_windows.py` to reuse those bundled runtimes. The build packages the current editor files. The installer itself has no download step.
 
 ## Verify and share
 
@@ -26,6 +26,6 @@ For a local build, create a draft for the matching version tag and attach the fo
 
 - `QuillLatch-Setup-<version>-win-x64.exe`
 - `QuillLatch-Setup-<version>-win-x64.exe.sha256`
-- `QuillLatch-Portable-<version>-win-x64.zip`, built with `python package_windows.py`
+- `QuillLatch-Portable-<version>-win-x64.zip`, built with `python scripts/package_windows.py`
 
 The checksum covers the exact executable being distributed. If you sign the setup with a Windows code-signing certificate, regenerate the checksum after signing. The default build produces an unsigned app installer, so Windows SmartScreen may show a warning. The bundled Microsoft WebView2 installer retains its Microsoft signature.
