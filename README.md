@@ -1,10 +1,12 @@
 # MdFlow
 
-Turn Markdown from ChatGPT into an editable Word document. MdFlow gives you a live preview, a Word editor for final touches, and PDF export. Your documents stay on your device.
+Turn Markdown from ChatGPT, Claude, or Gemini into editable Word files and PDFs. MdFlow gives you a live preview and a Word editor for final touches. Your documents stay on your device.
 
 [**Download for Windows**](https://github.com/Abdelhaiben/MdFlow/releases/latest)
 
-![MdFlow showing Markdown and a live Word preview](.github/assets/workspace.png)
+The installers currently ship **v2.6.1**. The screenshot shows the new workspace available on `main` when you run MdFlow from source.
+
+![MdFlow's Markdown Split mode with an editable source and a formatted preview](.github/assets/workspace.png)
 
 ## From chat to Word
 
@@ -12,7 +14,7 @@ Turn Markdown from ChatGPT into an editable Word document. MdFlow gives you a li
 2. Copy it into **Markdown** in MdFlow. Check the preview, then choose a template or **No template**.
 3. Choose **Export → Word** to save a `.docx`. Use **Open in Word editor** if you’d like to revise the formatted document first.
 
-Markdown preview and export recognize common LaTeX delimiters and produce editable equations in Word, including matrices and systems of equations. Paste normally, then choose **More → Review cleanup** if you want to trim chat phrasing.
+Markdown preview and export recognize common LaTeX delimiters and produce editable equations in Word, including matrices and systems of equations.
 
 Pasted PNG and JPEG images become document attachments when the clipboard includes the image itself. If the copied response supplies a link, use **Missing images → Attach file** to add a local copy.
 
@@ -55,15 +57,17 @@ Turn on **Remember draft on this device** to keep drafts between sessions. **His
 
 The desktop and portable editions each keep their own workspace. Desktop drafts and custom templates live in `%LOCALAPPDATA%\Markdown to Word\WebView2` and carry over when you upgrade.
 
-## Document workspace in the source build
+## New workspace on `main`
 
 Open **Documents** to find your work by title, sort it, or browse **Recent** and **Favorites**. Create Markdown and Word documents with **New document**, and switch among them in the tab strip. Press **Ctrl+K** to find a document or run a command.
+
+Choose **Edit**, **Split**, or **Preview** for each Markdown document. Each tab remembers its choice. Use **Outline** to jump to a heading, or switch to Word for editing and Page View.
 
 With **Remember draft on this device** enabled, MdFlow saves the library and restores open tabs. Closing a tab keeps its saved document in the library. Turning the setting off asks before removing saved copies and recovery history.
 
 Paste with **Ctrl+V**. MdFlow keeps recognizable Markdown and can recover headings, tables, lists, and links from an equivalent rich clipboard selection. Choose **More → Review AI cleanup** to review suggested removal of chat framing, or **Review formatting** to review structural changes.
 
-Use **Inspect** below the Markdown workspace to go to a source issue, attach a missing image, or review an equation that fell back to TeX. Table-width findings are estimates. Imports and exports show detected conversion warnings. **Settings → Use solid surfaces** disables glass in either theme.
+Use **Inspect** in the Markdown toolbar to go to a source issue, attach a missing image, or review an equation that fell back to TeX. Table-width findings are estimates. Imports and exports show detected conversion warnings. **Settings → Use solid surfaces** disables glass in either theme.
 
 ## Updates
 
