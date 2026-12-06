@@ -4,8 +4,6 @@ Turn Markdown from ChatGPT, Claude, or Gemini into editable Word files and PDFs.
 
 [**Download for Windows**](https://github.com/Abdelhaiben/MdFlow/releases/latest)
 
-The installers currently ship **v2.6.1**. The screenshot shows the new workspace available on `main` when you run MdFlow from source.
-
 ![MdFlow's Markdown Split mode with an editable source and a formatted preview](.github/assets/workspace.png)
 
 ## From chat to Word
@@ -57,7 +55,7 @@ Turn on **Remember draft on this device** to keep drafts between sessions. **His
 
 The desktop and portable editions each keep their own workspace. Desktop drafts and custom templates live in `%LOCALAPPDATA%\Markdown to Word\WebView2` and carry over when you upgrade.
 
-## New workspace on `main`
+## Document workspace
 
 Open **Documents** to find your work by title, sort it, or browse **Recent** and **Favorites**. Create Markdown and Word documents with **New document**, and switch among them in the tab strip. Press **Ctrl+K** to find a document or run a command.
 
@@ -75,7 +73,7 @@ MdFlow checks for a stable update when it opens. Choose **Update now** to downlo
 
 QuillLatch 2.5.2 users can follow their existing update notice to install MdFlow. The upgrade keeps saved drafts, templates, and preferences.
 
-If you’re using MdFlow 2.6.0, [download and install 2.6.1 once](https://github.com/Abdelhaiben/MdFlow/releases/tag/v2.6.1). It reconnects updates after the repository rename and keeps your saved work.
+If you’re using MdFlow 2.6.0, [download and install the latest version once](https://github.com/Abdelhaiben/MdFlow/releases/latest). It reconnects updates after the repository rename and keeps your saved work.
 
 ## Run from source
 
