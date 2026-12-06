@@ -850,7 +850,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     preserved = next;
     previousView?.destroy();
     refreshToolbar();
-    navigation.refresh(true);
+    navigation.restore();
   }
 
   function toHTML() {
@@ -889,6 +889,29 @@ export function createWordEditor({ onChange, styleNonce }) {
   return {
     load,
     toHTML,
+    position: () => view ? { anchor: view.state.selection.anchor, head: view.state.selection.head } : null,
+    select(anchor, head) {
+      if (!view) return;
+      const size = view.state.doc.content.size;
+      view.commands.setTextSelection({ from: Math.min(anchor, head, size), to: Math.min(Math.max(anchor, head), size) });
+    },
+    suspend() {
+      if (!view) return null;
+      view.commands.blur();
+      const state = { view, preserved, documentWidth, navigation: navigation.capture(), top: canvas.scrollTop };
+      paper.replaceChildren();
+      handle.hidden = true;
+      view = null;
+      return state;
+    },
+    resume(state) {
+      view?.destroy();
+      ({ view, preserved, documentWidth } = state);
+      paper.replaceChildren(view.options.element);
+      navigation.restore(state.navigation);
+      refreshToolbar();
+      requestAnimationFrame(() => { if (view === state.view) canvas.scrollTop = state.top; });
+    },
     hasDraft: () => Boolean(view),
     hasContent: () => Boolean(view && !view.isEmpty),
     hasImages: () => Boolean(view?.view.dom.querySelector("img[src]")),

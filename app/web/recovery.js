@@ -1,6 +1,6 @@
-import { appendHistory, deleteHistory, loadHistory, storeHistory } from "./draft-storage.js";
+import { loadHistory } from "./draft-storage.js";
 
-export function setupRecovery({ capture, restore, persistent, report }) {
+export function setupRecovery({ capture, restore, persistent, storage, report, documentFor }) {
   const dialog = document.getElementById("history-dialog");
   const list = document.getElementById("history-list");
   const preview = document.getElementById("history-preview");
@@ -12,16 +12,18 @@ export function setupRecovery({ capture, restore, persistent, report }) {
   async function save(workspace, reason) {
     const draft = capture(workspace);
     if (!draft) return true;
-    const entry = { id: crypto.randomUUID(), date: Date.now(), workspace, reason, draft };
+    const documentId = documentFor?.(workspace);
+    const entry = { id: crypto.randomUUID(), date: Date.now(), workspace, reason, draft, documentId };
     writes = writes.catch(() => {}).then(async () => {
-      entries = persistent() ? await appendHistory(entry) : [entry, ...entries].slice(0, 15);
+      if (persistent()) await storage.storeVersions([entry]);
+      entries = [entry, ...entries].slice(0, 15);
     });
     try { await writes; }
     catch {
       report("Recovery could not be saved. Free some browser storage or turn off Remember draft to keep recovery in this tab.", true);
       return false;
     }
-    if (JSON.stringify(draft) !== JSON.stringify(capture(workspace))) {
+    if (documentId !== documentFor?.(workspace) || JSON.stringify(draft) !== JSON.stringify(capture(workspace))) {
       report("The draft changed while recovery was saving. Try the action again.", true);
       return false;
     }
@@ -48,7 +50,8 @@ export function setupRecovery({ capture, restore, persistent, report }) {
         selected = entry;
         const content = entry.draft.markdown ?? new DOMParser().parseFromString(entry.draft.html || "", "text/html").body.textContent;
         preview.textContent = content.slice(0, 2500) || "Empty draft";
-        apply.disabled = false;
+        apply.disabled = Boolean(entry.missingAssets?.length);
+        if (apply.disabled) preview.textContent += "\n\nThis version has unavailable images and couldn’t be restored safely.";
       };
       list.append(item);
     }
@@ -56,7 +59,7 @@ export function setupRecovery({ capture, restore, persistent, report }) {
 
   document.getElementById("history-open").onclick = async () => {
     if (persistent()) {
-      try { entries = (await loadHistory() || []).slice(0, 15); }
+      try { entries = await storage.readVersions(); }
       catch { report("Saved recovery history could not be read.", true); }
     }
     render();
@@ -66,19 +69,33 @@ export function setupRecovery({ capture, restore, persistent, report }) {
   apply.onclick = async () => {
     const entry = selected;
     apply.disabled = true;
-    if (entry && await save(entry.workspace, "Before restoring a version")) {
-      restore(entry.workspace, entry.draft);
-      dialog.close();
-    } else apply.disabled = false;
+    try {
+      if (entry && await restore(entry, () => save(entry.workspace, "Before restoring a version"))) dialog.close();
+    } catch (error) { report(error.message, true); }
+    finally { apply.disabled = false; }
   };
 
   return {
     save,
-    async load() { if (persistent()) entries = (await loadHistory() || []).slice(0, 15); },
-    async remember(enabled) {
-      await writes.catch(() => {});
-      if (enabled) await storeHistory(entries);
-      else await deleteHistory();
+    async load() { if (persistent()) entries = await storage.readVersions(); },
+    async loadLegacy() {
+      const legacy = await loadHistory();
+      if (!Array.isArray(legacy)) return;
+      entries = legacy.slice(0, 15).filter(entry => entry && typeof entry.reason === "string" &&
+        ((entry.workspace === "markdown" && typeof entry.draft?.markdown === "string") ||
+         (entry.workspace === "word" && typeof entry.draft?.html === "string")));
+    },
+    async remember() {
+      writes = writes.catch(() => {}).then(async () => {
+        await storage.storeVersions(entries.filter(entry => !entry.missingAssets?.length));
+        entries = await storage.readVersions();
+      });
+      await writes;
+    },
+    drain: () => writes.catch(() => {}),
+    forget() {
+      // Preserve session history without allowing forgotten versions to be persisted again.
+      entries = [];
     },
   };
 }

@@ -27,10 +27,11 @@ internal sealed class DesktopWindow : Form
     private readonly WebView2 editor = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly CancellationTokenSource closing = new();
     private Process? backend;
-    private TaskCompletionSource? draftFlushed;
+    private TaskCompletionSource<bool>? draftFlushed;
     private TaskCompletionSource<bool>? updateDraftReady;
     private bool updating;
     private bool installing;
+    private bool closePending;
     private bool readyToClose;
 
     internal DesktopWindow()
@@ -155,10 +156,10 @@ internal sealed class DesktopWindow : Form
         {
             using var message = JsonDocument.Parse(e.WebMessageAsJson);
             var root = message.RootElement;
-            if (root.ValueKind == JsonValueKind.String && root.GetString() == "draft-flushed")
-                draftFlushed?.TrySetResult();
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)
                 || type.ValueKind != JsonValueKind.String) return;
+            if (type.GetString() == "draft-flushed" && root.TryGetProperty("ready", out var flushed))
+                draftFlushed?.TrySetResult(flushed.ValueKind == JsonValueKind.True);
             if (type.GetString() == "update-now" && root.TryGetProperty("version", out var value)
                 && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: <= 20 } version
                 && Regex.IsMatch(version, @"\A(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\z"))
@@ -179,7 +180,7 @@ internal sealed class DesktopWindow : Form
 
     private async Task UpdateAsync(string version)
     {
-        if (updating || closing.IsCancellationRequested) return;
+        if (updating || closePending || closing.IsCancellationRequested) return;
         updating = true;
         DirectoryInfo? stage = null;
         Process? downloader = null;
@@ -215,6 +216,7 @@ internal sealed class DesktopWindow : Form
             if (downloader.ExitCode != 0 || digest is null || !Regex.IsMatch(digest, @"\A[0-9a-f]{64}\z"))
                 throw new InvalidOperationException(failure ?? "The update couldn’t be verified.");
 
+            if (closePending) throw new InvalidOperationException("The update was paused while closing MdFlow.");
             updateDraftReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var webView = editor.CoreWebView2;
             if (!IsAppAddress(webView?.Source)) throw new InvalidOperationException("Open the MdFlow workspace and try again.");
@@ -239,6 +241,7 @@ internal sealed class DesktopWindow : Form
                 if (attempt >= 100 || helper.HasExited) throw new InvalidOperationException("Windows setup couldn’t get ready.");
                 await Task.Delay(100, closing.Token);
             }
+            if (closePending) throw new InvalidOperationException("The update was paused while closing MdFlow.");
             PostUpdate("busy", "Restarting to install MdFlow…");
             installing = true;
             Close();
@@ -289,23 +292,37 @@ internal sealed class DesktopWindow : Form
     {
         if (readyToClose) return;
         e.Cancel = true;
-        if (closing.IsCancellationRequested) return;
-        closing.Cancel();
+        if (closePending) return;
+        closePending = true;
 
-        // Let the editor finish its IndexedDB write before WebView2 closes.
         if (!installing && editor.CoreWebView2 is { } webView && IsAppAddress(webView.Source))
         {
-            draftFlushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var ready = false;
+            draftFlushed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
                 webView.PostWebMessageAsJson("""{"type":"flush-before-close"}""");
-                await draftFlushed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                ready = await draftFlushed.Task.WaitAsync(TimeSpan.FromSeconds(7));
             }
             catch (Exception error) when (error is TimeoutException or InvalidOperationException or COMException)
             {
             }
+            finally
+            {
+                draftFlushed = null;
+            }
+            if (!ready && MessageBox.Show(this,
+                    "A draft may still need saving, or an import or export may still be running. Close anyway?",
+                    Program.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                closePending = false;
+                try { webView.PostWebMessageAsJson("""{"type":"resume-after-close"}"""); }
+                catch (Exception error) when (error is InvalidOperationException or COMException) { }
+                return;
+            }
         }
 
+        closing.Cancel();
         await StopBackendAsync();
         readyToClose = true;
         BeginInvoke(Close);

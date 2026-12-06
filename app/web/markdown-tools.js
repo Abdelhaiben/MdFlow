@@ -67,23 +67,27 @@ export function cleanPastedMarkdown(text) {
 
 const aiOpening = /^(?:(?:certainly|sure|of course)[!.](?:[ \t]+|$))?(?:here(?: is|'s|’s) (?:a|the|your) (?:draft|response|answer|summary|markdown version)(?: (?:in markdown|you requested))?(?:[:.!]|\.{3}|…))?$/i;
 const aiClosing = /^let me know if you(?: would|'d|’d) like me to (?:adjust (?:it|this|anything)|make (?:any )?changes|revise (?:it|this)|expand on (?:it|this|anything))[.!…]?$/i;
+const aiOpeningLocalized = /^(?:voici (?:la version markdown demandée|le brouillon demandé)|aquí tienes (?:la versión en markdown solicitada|el borrador solicitado))\s*[:.!…]$/iu;
+const aiClosingLocalized = /^(?:dites-moi si vous souhaitez que je modifie (?:ce brouillon|cette réponse)|avísame si quieres que ajuste (?:el borrador|la respuesta))[.!…]?$/iu;
 
 export function cleanAIFraming(source) {
-  const lines = cleanPastedMarkdown(source).replace(/\r\n?/g, "\n").split("\n");
+  const unwrapped = cleanPastedMarkdown(source);
+  const ending = unwrapped.match(/\r\n?|\n/)?.[0] || "\n";
+  const lines = unwrapped.split(/\r\n?|\n/);
   const first = lines.findIndex(line => line.trim());
   const last = lines.findLastIndex(line => line.trim());
   if (first === -1) return source;
-  const framing = (index, pattern) => !/^\s/.test(lines[index]) && pattern.test(lines[index].trim());
+  const framing = (index, ...patterns) => !/^\s/.test(lines[index]) && patterns.some(pattern => pattern.test(lines[index].trim()));
   const removed = new Set();
-  if (first < last && framing(first, aiOpening) && !lines[first + 1].trim()) {
+  if (first < last && framing(first, aiOpening, aiOpeningLocalized) && !lines[first + 1].trim()) {
     removed.add(first);
     removed.add(first + 1);
   }
-  if (first < last && framing(last, aiClosing) && !lines[last - 1].trim()) {
+  if (first < last && framing(last, aiClosing, aiClosingLocalized) && !lines[last - 1].trim()) {
     removed.add(last - 1);
     removed.add(last);
   }
-  return lines.filter((_, index) => !removed.has(index)).join("\n");
+  return removed.size ? lines.filter((_, index) => !removed.has(index)).join(ending) : unwrapped;
 }
 
 export function setupMarkdownTools({ editor, preview, visible, replace, sync }) {

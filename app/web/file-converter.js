@@ -1,5 +1,6 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { parser } from "@lezer/markdown";
+import { diagnosticMessages, readDiagnostics } from "./conversion-diagnostics.js";
 
 const formats = {
   docx: ["Word", "docx"], pdf: ["PDF", "pdf"], html: ["HTML", "html"], markdown: ["Markdown", "md"],
@@ -215,11 +216,9 @@ export function setupConverter({ request, checkServer, save, fileMode, canPrint,
           row.result = result;
           row.format = target;
           row.settings = signature;
-          const warnings = [];
-          if (response.headers.get("X-Conversion-Mode") === "content") warnings.push("formatting may differ");
-          const equations = Number(response.headers.get("X-Equation-Warnings"));
-          if (equations) warnings.push(equations + (equations === 1 ? " equation kept as TeX" : " equations kept as TeX"));
-          row.status = warnings.length ? "Ready · " + warnings.join(", ") : "Ready to download";
+          const warnings = diagnosticMessages(readDiagnostics(response));
+          if (response.headers.get("X-Conversion-Mode") === "content") warnings.unshift("Page layout may change.");
+          row.status = warnings.length ? "Ready · " + warnings.join(" ") : "Ready to download";
           complete++;
         } catch (error) { row.status = error.message; row.retry = true; }
         render();
@@ -258,5 +257,5 @@ export function setupConverter({ request, checkServer, save, fileMode, canPrint,
     } catch { message("The ZIP could not be created. Download the files individually.", true); }
     finally { zip.disabled = false; }
   };
-  return { refresh, choose: () => input.click(), focus: () => choose.focus() };
+  return { refresh, isBusy: () => busy, choose: () => input.click(), focus: () => choose.focus() };
 }

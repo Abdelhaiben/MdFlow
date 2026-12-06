@@ -1,4 +1,4 @@
-import { loadTemplates, storeTemplates } from "./draft-storage.js";
+import { loadTemplates, saveTemplate } from "./draft-storage.js";
 import { readLocalImage } from "./local-images.js";
 
 const get = id => document.getElementById(id);
@@ -105,11 +105,9 @@ export function setupTemplates({ request, selectors, saved, fileMode }) {
       const profile = Object.fromEntries(keys.map(key => [key, form.elements.namedItem(key).value]));
       profile.pageNumbers = form.elements.namedItem("pageNumbers").checked;
       profile.logo = logo;
-      const response = await request("template/validate", profile);
       const id = existing.value || `custom-${crypto.randomUUID()}`;
-      const next = { ...profiles, [id]: await response.json() };
-      await storeTemplates(next);
-      profiles = next;
+      const response = await request("template/validate", profile);
+      profiles = await saveTemplate(id, await response.json());
       options();
       dialog.close();
       saved(id);

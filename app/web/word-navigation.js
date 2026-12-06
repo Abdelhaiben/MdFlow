@@ -168,5 +168,15 @@ export function setupWordNavigation(getEditor) {
   get("word-find-previous").addEventListener("click", () => move(-1));
   get("word-replace-one").addEventListener("click", () => substitute(false));
   get("word-replace-all").addEventListener("click", () => substitute(true));
-  return { refresh, open: () => setOpen(true) };
+  return {
+    refresh, open: () => setOpen(true),
+    capture: () => ({ open: !aside.hidden, find: find.value, replace: replace.value, selected }),
+    restore(state) {
+      find.value = state?.find || "";
+      replace.value = state?.replace || "";
+      selected = state?.selected || 0;
+      setOpen(Boolean(state?.open), false);
+      if (aside.hidden) refresh();
+    },
+  };
 }

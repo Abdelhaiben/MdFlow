@@ -55,6 +55,16 @@ Turn on **Remember draft on this device** to keep drafts between sessions. **His
 
 The desktop and portable editions each keep their own workspace. Desktop drafts and custom templates live in `%LOCALAPPDATA%\Markdown to Word\WebView2` and carry over when you upgrade.
 
+## Document workspace in the source build
+
+Open **Documents** to find your work by title, sort it, or browse **Recent** and **Favorites**. Create Markdown and Word documents with **New document**, and switch among them in the tab strip. Press **Ctrl+K** to find a document or run a command.
+
+With **Remember draft on this device** enabled, MdFlow saves the library and restores open tabs. Closing a tab keeps its saved document in the library. Turning the setting off asks before removing saved copies and recovery history.
+
+Paste with **Ctrl+V**. MdFlow keeps recognizable Markdown and can recover headings, tables, lists, and links from an equivalent rich clipboard selection. Choose **More → Review AI cleanup** to review suggested removal of chat framing, or **Review formatting** to review structural changes.
+
+Use **Inspect** below the Markdown workspace to go to a source issue, attach a missing image, or review an equation that fell back to TeX. Table-width findings are estimates. Imports and exports show detected conversion warnings. **Settings → Use solid surfaces** disables glass in either theme.
+
 ## Updates
 
 MdFlow checks for a stable update when it opens. Choose **Update now** to download and apply the update, or **Later** to continue working. The portable edition downloads the new ZIP for you to extract. Use **Settings → Updates** to check manually or adjust that preference.
@@ -70,6 +80,6 @@ Put Python 3.10+ and Pandoc 3.8+ on `PATH`, then open **Start MdFlow.cmd**. To r
 - [`app/`](app) holds the editors, local conversion server, and Word templates.
 - [`desktop/`](desktop) holds the Windows launcher and installer configuration.
 - [`scripts/`](scripts) holds the asset and packaging scripts. See [the release guide](docs/RELEASING.md) for build commands.
-- [`tests/`](tests) holds the update checks. Run them with `python -m unittest discover -s tests`.
+- [`tests/`](tests) holds storage, clipboard, conversion, and updater regressions. Run `python -m unittest discover -s tests` and `npm test`. Set `MDFLOW_CHROME` to a Chrome or Chromium executable to include the real-browser clipboard fixtures.
 
 Built by [Abdelhai Benmoussa](https://www.linkedin.com/in/abdelhai-benmoussa/). [Third-party notices](docs/THIRD_PARTY_NOTICES.txt)

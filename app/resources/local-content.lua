@@ -49,6 +49,9 @@ function Image(image)
       return image
     end
   end
+  if mode ~= "description" then
+    io.stderr:write("mdflow:missing-image\n")
+  end
   local description = pandoc.utils.stringify(image.caption)
   if description == "" then
     description = "Image"

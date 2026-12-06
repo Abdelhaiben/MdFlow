@@ -25,6 +25,9 @@
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 4 4 3-6 4 6"/></symbol>
     <symbol id="i-break" viewBox="0 0 24 24"><path d="M5 9V4h14v5M5 15v5h14v-5M3 12h3m3 0h3m3 0h3m3 0h1"/></symbol>
     <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-reader" viewBox="0 0 24 24"><path d="M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-inspect" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.2 2.8 7.7 7 10 4.2-2.3 7-5.8 7-10V6z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/></symbol>
@@ -37,40 +40,66 @@
     <symbol id="i-table" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M4 14.5h16M12 10v9"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5 4 10l5 5m-5-5h10a5 5 0 0 1 5 5v3"/></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 5 5 5-5 5m5-5H10a5 5 0 0 0-5 5v3"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="2"/><path d="M6 4h12m-9 8h6m-6 4h6"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01m7 0h.01m7 0h.01" stroke-width="3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
   </svg>
 
   <div class="app-shell">
-    <aside class="app-sidebar" aria-label="App navigation">
+    <aside class="app-sidebar" id="workspace-rail" aria-label="App navigation">
       <div class="brand">
         <img src="icon.svg" alt="" width="32" height="32">
         <h1>MdFlow</h1>
       </div>
-      <nav class="workspace-nav" aria-label="App workspace">
+      <nav class="workspace-nav" aria-label="Document library">
+        <button class="button button-quiet" type="button" data-library="all" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-library"/></svg><span>Documents</span></button>
+        <button class="button button-quiet" type="button" data-library="recent"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>Recent</span></button>
+        <button class="button button-quiet" type="button" data-library="favorites"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg><span>Favorites</span></button>
+      </nav>
+      <nav class="workspace-nav editor-shortcuts" aria-label="Editors and tools">
         <button type="button" class="button button-quiet" id="workspace-markdown" title="Markdown" aria-controls="markdown-workspace" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg><span>Markdown</span></button>
         <button type="button" class="button button-quiet" id="workspace-word" title="Word editor" aria-controls="word-workspace" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-page"></use></svg><span>Word editor</span></button>
-        <button type="button" class="button button-quiet" id="workspace-converter" title="Converter" aria-controls="converter-workspace" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-swap"></use></svg><span>Converter</span></button>
       </nav>
+      <div class="rail-tools" role="group" aria-label="Application tools">
+        <button type="button" class="button button-quiet" id="workspace-converter" title="Converter" aria-controls="converter-workspace" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-swap"></use></svg><span>Converter</span></button>
       <button type="button" class="button button-quiet sidebar-settings" id="settings" aria-haspopup="dialog" aria-label="Settings" title="Settings">
         <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>Settings</span>
       </button>
+      </div>
     </aside>
 
-    <header class="topbar" aria-label="Command bar">
+    <header class="workspace-header" aria-label="Workspace">
+    <div class="topbar" aria-label="Command bar">
+      <button class="button icon-button rail-toggle" type="button" id="rail-toggle" aria-label="Navigation" aria-expanded="false" aria-controls="workspace-rail"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
       <div class="command-context">
-        <div class="filename" data-command-context="markdown">
+        <div class="command-location" data-command-context="library">
+          <span class="breadcrumb">Workspace</span><svg class="icon breadcrumb-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
+          <h2 class="command-title" id="library-location">Documents</h2>
+        </div>
+        <div class="command-location" data-command-context="markdown">
+          <span class="breadcrumb">Documents</span><svg class="icon breadcrumb-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
+          <div class="filename">
           <svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>
           <label class="visually-hidden" for="output-name">Markdown file name</label>
           <input id="output-name" type="text" value="Project handoff" maxlength="160" autocomplete="off" spellcheck="false">
+          </div>
         </div>
-        <div class="filename" data-command-context="word" hidden>
+        <div class="command-location" data-command-context="word" hidden>
+          <span class="breadcrumb">Documents</span><svg class="icon breadcrumb-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
+          <div class="filename">
           <svg class="icon" aria-hidden="true"><use href="#i-page"></use></svg>
           <label class="visually-hidden" for="word-name">Word file name</label>
           <input id="word-name" type="text" value="Document" maxlength="160" autocomplete="off" spellcheck="false">
+          </div>
         </div>
         <h2 class="command-title" id="converter-title" data-command-context="converter" hidden>File Converter</h2>
       </div>
       <div class="top-actions" role="group" aria-label="Document actions">
-        <button type="button" class="button button-outline" id="open-file" title="Open file">
+        <button class="button button-outline" type="button" id="commands-open" aria-label="Search commands" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+        <button type="button" class="button button-outline" id="open-file" aria-label="Open file" title="Open file">
           <svg class="icon"><use href="#i-folder"></use></svg><span>Open file</span>
         </button>
         <details class="download-menu" id="document-more">
@@ -79,7 +108,8 @@
             <button type="button" id="history-open" aria-haspopup="dialog">History</button>
             <div class="draft-actions" data-draft-actions="markdown">
               <select class="sample-select" id="load-sample" aria-label="Load sample"><option value="">Load sample</option></select>
-              <button type="button" id="clean-markdown" aria-haspopup="dialog">Review cleanup</button>
+              <button type="button" id="clean-markdown" aria-haspopup="dialog">Review AI cleanup</button>
+              <button type="button" id="review-formatting" aria-haspopup="dialog">Review formatting</button>
               <button type="button" id="clear">Clear draft</button>
             </div>
             <div class="draft-actions" data-draft-actions="word" hidden>
@@ -87,6 +117,13 @@
               <button type="button" id="sync-word">Sync to Markdown</button>
               <button type="button" id="replace-word">Replace from Markdown</button>
             </div>
+          </div>
+        </details>
+        <details class="download-menu" id="new-document-menu">
+          <summary class="button button-primary" aria-label="New document"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New document</span></summary>
+          <div class="download-options" role="group" aria-label="Document type">
+            <button type="button" data-new-kind="markdown">Markdown document</button>
+            <button type="button" data-new-kind="word">Word document</button>
           </div>
         </details>
         <details id="download-menu" class="download-menu">
@@ -105,6 +142,11 @@
         </details>
         <input type="file" id="file" accept=".md,.markdown,.mdown,.mkd,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
       </div>
+    </div>
+    <div class="document-tabstrip" id="document-tabstrip" hidden>
+      <div class="document-tabs" id="document-tabs" role="tablist" aria-label="Open documents"></div>
+      <button class="button icon-button" type="button" id="new-tab" aria-label="New document" title="New document"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    </div>
     </header>
 
   <main class="app-main" id="app-main">
@@ -132,7 +174,45 @@
       </div>
     </div>
 
-    <section id="markdown-workspace" aria-labelledby="workspace-markdown">
+    <section class="library-workspace" id="library-workspace" aria-labelledby="library-title">
+      <div class="library-heading">
+        <div><h1 id="library-title">Documents</h1><p id="library-count" aria-live="polite"></p></div>
+        <div class="library-tools">
+          <label class="library-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="library-search" aria-label="Search document titles" placeholder="Search titles" autocomplete="off"></label>
+          <label class="library-sort"><span>Sort by</span><select id="library-sort"><option value="edited">Last edited</option><option value="name">Name</option><option value="created">Date created</option></select></label>
+        </div>
+      </div>
+      <div id="library-state" class="library-state" role="status">Loading documents…</div>
+      <div class="library-columns" id="library-columns" hidden>
+        <div class="library-files">
+          <ul id="library-list" class="library-list" aria-label="Documents"></ul>
+        </div>
+        <aside class="library-detail" id="library-detail" aria-label="Document details" hidden>
+          <div class="library-sheet">
+            <h2 id="library-detail-title"></h2>
+            <p id="library-detail-excerpt"></p>
+          </div>
+          <div class="library-detail-footer">
+            <span id="library-detail-meta"></span>
+            <button type="button" id="library-detail-open" class="button button-outline">Open document<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="markdown-workspace" aria-labelledby="workspace-markdown" hidden>
+    <aside id="inspector-panel" class="inspector-panel" aria-labelledby="inspector-title" hidden>
+      <div class="inspector-header">
+        <h2 id="inspector-title">Document inspector</h2>
+        <button type="button" class="button icon-button" id="inspector-close" aria-label="Close document inspector"><svg class="icon"><use href="#i-close"></use></svg></button>
+      </div>
+      <p id="inspector-status" role="status"></p>
+      <ul id="inspector-results"></ul>
+    </aside>
+    <nav id="outline" class="outline" tabindex="-1" aria-label="Document outline" hidden>
+      <p id="outline-empty">Headings will appear here.</p>
+      <ol id="outline-list"></ol>
+    </nav>
     <p class="work-notice" id="equation-warning" role="status" hidden></p>
     <div class="work-notice" id="open-docx-note" hidden><span id="open-docx-name"></span><button type="button" class="button button-outline" id="sync-open-docx">Convert open DOCX to Markdown</button></div>
     <details id="image-issues" class="image-issues" hidden>
@@ -140,23 +220,18 @@
       <ul id="image-issue-list"></ul>
     </details>
 
-    <div class="view-tabs" role="tablist" aria-label="Workspace view">
-      <button type="button" role="tab" id="edit-tab" aria-controls="source" aria-selected="true"><svg class="icon"><use href="#i-code"></use></svg>Edit</button>
-      <button type="button" role="tab" id="preview-tab" aria-controls="preview-pane" aria-selected="false" tabindex="-1"><svg class="icon"><use href="#i-page"></use></svg>Preview</button>
-    </div>
-
-    <div class="workspace app-frame" id="markdown-split">
-      <section class="pane source" aria-labelledby="source-title" id="source">
-        <div class="pane-header">
-          <h2 id="source-title"><span class="pane-icon"><svg class="icon"><use href="#i-code"></use></svg></span>Markdown</h2>
+    <div class="workspace app-frame" id="markdown-split" data-view="split">
+      <div class="markdown-toolbar">
+        <div class="markdown-toolbar-start">
+          <h2 id="source-title"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>Markdown</span></h2>
           <div class="pane-actions formatting" role="group" aria-label="Markdown formatting">
-            <button type="button" class="button button-quiet find-button" id="find" title="Find and replace (Ctrl+F)"><svg class="icon"><use href="#i-search"></use></svg><span>Find</span></button>
+            <button type="button" class="button button-quiet find-button" id="find" aria-label="Find and replace" title="Find and replace (Ctrl+F)"><svg class="icon"><use href="#i-search"></use></svg><span>Find</span></button>
             <details class="word-layout-options" id="markdown-format">
               <summary class="button button-quiet">Format <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
               <div class="word-popover editor-tools" aria-label="Markdown formatting tools" role="group">
                 <div class="editor-tool-row">
                   <button type="button" class="button icon-button" data-markdown-tool="undo" aria-label="Undo Markdown" title="Undo (Ctrl+Z)">↶</button>
-                  <button type="button" class="button icon-button" data-markdown-tool="redo" aria-label="Redo Markdown" title="Redo (Ctrl+Shift+Z)">↷</button>
+                  <button type="button" class="button icon-button" data-markdown-tool="redo" aria-label="Redo Markdown" title="Redo (Ctrl+Y)">↷</button>
                   <button type="button" class="button icon-button" data-format="bold" aria-label="Bold" title="Bold (Ctrl+B)"><strong aria-hidden="true">B</strong></button>
                   <button type="button" class="button icon-button" data-format="italic" aria-label="Italic" title="Italic (Ctrl+I)"><em aria-hidden="true">I</em></button>
                   <button type="button" class="button icon-button" data-format="link" aria-label="Insert link" title="Insert link"><svg class="icon"><use href="#i-link"></use></svg></button>
@@ -174,6 +249,48 @@
             </details>
           </div>
         </div>
+        <div class="view-tabs" role="group" aria-label="Markdown view">
+          <button type="button" id="edit-tab" aria-controls="source" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg>Edit</button>
+          <button type="button" id="split-tab" aria-controls="source preview-pane" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-split"/></svg>Split</button>
+          <button type="button" id="preview-tab" aria-controls="preview-pane" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-reader"/></svg>Preview</button>
+        </div>
+        <div class="pane-actions preview-actions" role="group" aria-label="Preview and document tools">
+          <button type="button" class="button button-quiet" id="outline-toggle" aria-controls="outline" aria-expanded="false" title="Outline">
+            <svg class="icon"><use href="#i-outline"></use></svg><span>Outline</span>
+          </button>
+          <button type="button" class="button button-outline switch-editor" id="switch-word" aria-label="Open in Word editor" title="Open in Word editor" disabled>
+            <svg class="icon"><use href="#i-page"></use></svg><span>Word editor</span>
+          </button>
+          <details class="word-layout-options" id="preview-settings">
+            <summary class="button button-outline preview-template-button" aria-label="Preview settings" title="Preview settings">
+              <span id="current-preview-template">Modern</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+              <svg class="icon template-compact-icon" aria-hidden="true"><use href="#i-settings"/></svg>
+            </summary>
+            <div class="word-popover preview-settings-panel" aria-label="Preview settings" role="group">
+              <div class="template-field">
+                <label for="word-template">Word template</label>
+                <select id="word-template">
+                  <option value="modern">Modern</option>
+                  <option value="business">Business</option>
+                  <option value="academic">Academic</option>
+                  <option value="classic">Classic</option>
+                  <option value="minimal">Minimal</option>
+                  <option value="none">No template</option>
+                </select>
+              </div>
+              <div class="template-field">
+                <label for="markdown-table-style">Table style</label>
+                <select id="markdown-table-style"><option value="">Use template</option><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select>
+              </div>
+              <button type="button" class="button button-quiet" id="sync-scroll" aria-pressed="false">Sync scroll</button>
+            </div>
+          </details>
+          <button type="button" class="button button-quiet inspector-toggle" id="inspector-toggle" aria-label="Document inspector" title="Document inspector" aria-controls="inspector-panel" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-inspect"></use></svg><span>Inspect</span>
+          </button>
+        </div>
+      </div>
+      <section class="pane source" aria-labelledby="source-title" id="source">
         <div id="editor" class="editor-mount" data-font="consolas" data-size="15"></div>
         <div class="pane-footer">
           <span id="stats">0 words · 0 lines</span>
@@ -184,44 +301,9 @@
       <div id="markdown-divider" class="pane-divider" role="separator" tabindex="0" aria-label="Resize Markdown and Preview" aria-orientation="vertical" aria-controls="source preview-pane" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
 
       <section class="pane preview" aria-labelledby="preview-title" id="preview-pane">
-        <div class="pane-header">
-          <h2 id="preview-title"><span class="pane-icon"><svg class="icon"><use href="#i-page"></use></svg></span>Preview</h2>
-          <span id="preview-state" class="preview-state" data-state="pending" aria-live="polite">Updating</span>
-          <div class="pane-actions preview-actions">
-            <button type="button" class="button button-quiet" id="outline-toggle" aria-controls="outline" aria-expanded="false" title="Outline">
-              <svg class="icon"><use href="#i-outline"></use></svg><span>Outline</span>
-            </button>
-            <button type="button" class="button button-outline switch-editor" id="switch-word" aria-label="Open in Word editor" title="Open in Word editor" disabled>
-              <svg class="icon"><use href="#i-page"></use></svg><span>Word editor</span>
-            </button>
-            <details class="word-layout-options" id="preview-settings">
-              <summary class="button icon-button" aria-label="Preview settings" title="Preview settings"><svg class="icon"><use href="#i-settings"></use></svg></summary>
-              <div class="word-popover preview-settings-panel" aria-label="Preview settings" role="group">
-                <div class="template-field">
-                  <label for="word-template">Word template</label>
-                  <select id="word-template">
-                    <option value="modern">Modern</option>
-                    <option value="business">Business</option>
-                    <option value="academic">Academic</option>
-                    <option value="classic">Classic</option>
-                    <option value="minimal">Minimal</option>
-                    <option value="none">No template</option>
-                  </select>
-                </div>
-                <div class="template-field">
-                  <label for="markdown-table-style">Table style</label>
-                  <select id="markdown-table-style"><option value="">Use template</option><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select>
-                </div>
-                <button type="button" class="button button-quiet" id="sync-scroll" aria-pressed="false">Sync scroll</button>
-              </div>
-            </details>
-          </div>
-        </div>
+        <h2 class="visually-hidden" id="preview-title">Preview</h2>
+        <span id="preview-state" class="preview-state" data-state="pending" role="status">Updating</span>
         <div class="preview-layout" id="preview-layout">
-          <nav id="outline" class="outline" aria-label="Document outline" hidden>
-            <p id="outline-empty">Headings will appear here.</p>
-            <ol id="outline-list"></ol>
-          </nav>
           <div class="preview-body" id="preview-scroll" tabindex="0" role="region" aria-label="Document preview">
             <article class="paper document-content" id="document" data-template="modern" aria-label="Formatted document">
               <p class="empty-note">Preparing your preview…</p>
@@ -402,11 +484,38 @@
     <footer class="work-footer">
       <p id="status" class="status" role="status"></p>
       <div class="footer-meta">
+        <span class="draft-save-status" id="draft-save-status" role="status"></span>
         <span class="privacy"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>Runs on your device</span>
         <span class="author-credit">Built by <a href="https://www.linkedin.com/in/abdelhai-benmoussa/" target="_blank" rel="noopener noreferrer" aria-label="Abdelhai Benmoussa on LinkedIn" title="Open LinkedIn in a new tab">Abdelhai Benmoussa<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a></span>
       </div>
     </footer>
   </div>
+
+  <dialog id="workspace-confirm" class="settings-dialog" aria-labelledby="workspace-confirm-title">
+    <div class="settings-header"><h2 id="workspace-confirm-title"></h2></div>
+    <form class="drawer-content" method="dialog">
+      <p id="workspace-confirm-text"></p>
+      <p class="status" role="status" id="workspace-confirm-status" data-error hidden></p>
+      <div class="work-actions">
+        <button type="submit" class="button button-quiet" value="cancel" autofocus>Cancel</button>
+        <button type="submit" class="button button-outline" id="workspace-discard" value="discard">Discard changes</button>
+        <button type="submit" class="button button-primary" id="workspace-confirm-apply" value="apply"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="rename-document" class="settings-dialog" aria-labelledby="rename-title">
+    <div class="settings-header"><h2 id="rename-title">Rename document</h2></div>
+    <form class="drawer-content" id="rename-form">
+      <label class="setting">Name <input id="rename-value" maxlength="160" required autofocus></label>
+      <p id="rename-error" class="status" role="status" data-error></p>
+      <div class="work-actions"><button type="button" class="button button-quiet" id="rename-cancel">Cancel</button><button type="submit" class="button button-primary">Rename</button></div>
+    </form>
+  </dialog>
+  <dialog id="command-palette" class="settings-dialog command-palette" aria-label="Search documents and commands">
+    <div class="command-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="command-query" aria-label="Search documents and commands" placeholder="Search documents and commands…" autocomplete="off" autofocus><kbd>Esc</kbd></div>
+    <div id="command-results" class="command-results"></div>
+    <div class="command-help"><span><kbd>↑</kbd> <kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span><button type="button" class="button button-quiet" id="commands-close">Close</button></div>
+  </dialog>
 
   <dialog id="history-dialog" class="settings-dialog side-drawer" aria-labelledby="history-title">
     <div class="settings-header"><h2 id="history-title">Draft history</h2><button type="button" class="button icon-button" id="history-close" aria-label="Close history">×</button></div>
@@ -415,17 +524,6 @@
   <dialog id="review-dialog" class="settings-dialog review-dialog" aria-labelledby="review-title">
     <div class="settings-header"><h2 id="review-title">Review changes</h2><button type="button" class="button icon-button" id="review-close" aria-label="Close review">×</button></div>
     <div class="drawer-content"><p id="review-status" class="status" role="status"></p><pre id="review-diff" class="draft-preview" tabindex="0" aria-label="Changes"></pre><button type="button" class="button button-primary" id="review-apply">Apply changes</button></div>
-  </dialog>
-  <dialog id="word-handoff-dialog" class="settings-dialog" aria-labelledby="word-handoff-title" aria-describedby="word-handoff-description">
-    <div class="settings-header"><h2 id="word-handoff-title">Open in Word editor</h2></div>
-    <form class="drawer-content" method="dialog">
-      <p id="word-handoff-description">Word editor already has a separate draft. You can keep editing it or use the current Markdown. If you use the Markdown, the previous Word draft goes to History.</p>
-      <div class="work-actions">
-        <button type="submit" class="button button-quiet" value="cancel" autofocus>Cancel</button>
-        <button type="submit" class="button button-outline" value="word">Keep Word draft</button>
-        <button type="submit" class="button button-primary" value="markdown">Use current Markdown</button>
-      </div>
-    </form>
   </dialog>
   <dialog id="template-dialog" class="settings-dialog" aria-labelledby="template-title">
     <div class="settings-header"><h2 id="template-title">Template customizer</h2><button type="button" id="template-close" class="button icon-button" aria-label="Close templates">×</button></div>
@@ -545,6 +643,7 @@
           <option value="dark">Dark</option>
         </select>
       </div>
+      <label class="setting setting-check" for="solid-surfaces"><span>Use solid surfaces</span><input type="checkbox" id="solid-surfaces"></label>
       <div class="setting"><label for="editor-font">Editor font</label>
         <select id="editor-font">
           <option value="consolas">Consolas</option>
@@ -569,7 +668,7 @@
       <label class="setting setting-check" for="editor-lines"><span>Show line numbers</span><input type="checkbox" id="editor-lines" checked></label>
       <label class="setting setting-check setting-draft" for="remember-draft"><span>Remember draft on this device</span><input type="checkbox" id="remember-draft" aria-describedby="draft-detail"></label>
       <button class="button button-outline" type="button" id="template-customize">Customize templates</button>
-      <p id="draft-detail" class="settings-help">Saves your Markdown and Word drafts, file names, and template selections in this browser.</p>
+      <p id="draft-detail" class="settings-help">Saves your documents, open tabs, and recovery history on this device.</p>
       <p id="settings-status" class="settings-help" role="status" hidden></p>
       <section id="app-updates" class="app-updates" aria-labelledby="updates-title" hidden>
         <div class="updates-heading"><h3 id="updates-title">Updates</h3><span id="app-version"></span></div>

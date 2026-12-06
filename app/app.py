@@ -100,7 +100,7 @@ def table_alignment(match):
 
 def convert(document, output_format, pandoc, template="modern", *,
             input_format=MARKDOWN_FORMAT, images=None, image_mode="embed", toc=False, headings="atx",
-            math_warnings=None):
+            math_warnings=None, diagnostics=None):
     if input_format == MARKDOWN_FORMAT and output_format != MARKDOWN_WRITER and isinstance(document, str):
         document = normalize_math(document)
     command = [
@@ -145,15 +145,20 @@ def convert(document, output_format, pandoc, template="modern", *,
             env=environment,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+    equations = converted.stderr.count(b"[WARNING] Could not convert TeX math")
     if math_warnings is not None:
-        math_warnings.append(converted.stderr.count(b"[WARNING] Could not convert TeX math"))
+        math_warnings.append(equations)
+    if diagnostics is not None:
+        for key, count in (("equationFallback", equations), ("missingImages", converted.stderr.splitlines().count(b"mdflow:missing-image"))):
+            if count:
+                diagnostics[key] = count
     output = converted.stdout
     if output_format == "html5":
         return CELL_SHADE.sub(rb'\1 style="background-color:\2"\3', TABLE_STYLE.sub(table_alignment, output))
     return output
 
 
-def export_document(payload, document, input_format, template, server, format_name, math_warnings=None):
+def export_document(payload, document, input_format, template, server, format_name, math_warnings=None, diagnostics=None):
     output_format, _ = {**EXPORTS, **CONVERTER_OUTPUTS}[format_name]
     if format_name == "markdown" and input_format == MARKDOWN_FORMAT and not payload.get("embeddedImages") and not payload.get("headings"):
         return document.encode("utf-8")
@@ -195,7 +200,7 @@ def export_document(payload, document, input_format, template, server, format_na
     result = convert(document, output_format, server.pandoc, reference,
                      input_format=input_format, images=images, image_mode=image_mode,
                      toc=payload.get("toc") is True and format_name in {"docx", "pdf", "html"},
-                     headings=payload.get("headings", "atx"), math_warnings=math_warnings)
+                     headings=payload.get("headings", "atx"), math_warnings=math_warnings, diagnostics=diagnostics)
     if format_name == "docx":
         return format_word_document(result, numbered, neutral=template == "none", profile=profile,
                                     paper=requested_paper, orientation=requested_orientation, header=header, footer=footer,
@@ -235,7 +240,7 @@ def markdown_images(document):
     return {uri: uri for uri in matches if IMAGE_URI.fullmatch(uri)}
 
 
-def check_word_package(document, odt=False):
+def check_word_package(document, odt=False, diagnostics=None):
     with ZipFile(io.BytesIO(document)) as package:
         members = package.infolist()
         names = {member.filename for member in members}
@@ -266,11 +271,48 @@ def check_word_package(document, odt=False):
             for entry in content_types
         ):
             raise ValueError("Choose a regular .docx Word document.")
+        if diagnostics is not None:
+            check_word_markup(package, diagnostics)
 
 
-def converter_input(data, name):
+WORD_MARKUP = {
+    "comments": {"comment", "commentReference", "commentRangeStart"},
+    "trackedChanges": {"ins", "del", "moveFrom", "moveTo", "pPrChange", "rPrChange", "tblPrChange",
+                       "trPrChange", "tcPrChange", "sectPrChange", "cellDel", "cellIns"},
+}
+WORD_NAMESPACES = {
+    "{http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "{http://purl.oclc.org/ooxml/wordprocessingml/main",
+}
+
+
+def check_word_markup(package, diagnostics):
+    budget = 12 * 1024 * 1024
+    for member in package.infolist():
+        if not re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\d*)\.xml", member.filename):
+            continue
+        if member.file_size > budget:
+            diagnostics["wordScanIncomplete"] = True
+            continue
+        budget -= member.file_size
+        try:
+            with package.open(member) as stream:
+                for _, element in ElementTree.iterparse(stream, events=("end",)):
+                    namespace, _, name = element.tag.partition("}")
+                    if namespace in WORD_NAMESPACES:
+                        for key, names in WORD_MARKUP.items():
+                            if name in names:
+                                diagnostics[key] = True
+                    element.clear()
+                    if all(diagnostics.get(key) for key in WORD_MARKUP):
+                        return
+        except ElementTree.ParseError:
+            diagnostics["wordScanIncomplete"] = True
+
+
+def converter_input(data, name, diagnostics=None):
     if name in {"docx", "odt"}:
-        check_word_package(data, odt=name == "odt")
+        check_word_package(data, odt=name == "odt", diagnostics=diagnostics)
         return data, name
     if name == "rtf":
         if not data.lstrip().startswith(b"{\\rtf"):
@@ -307,7 +349,8 @@ def converter_input(data, name):
 
 
 class ConverterHandler(BaseHTTPRequestHandler):
-    def send_bytes(self, status, payload, content_type, style_nonce=None, conversion_mode=None, math_warnings=0):
+    def send_bytes(self, status, payload, content_type, style_nonce=None, conversion_mode=None,
+                   math_warnings=0, diagnostics=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -316,6 +359,9 @@ class ConverterHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         if conversion_mode:
             self.send_header("X-Conversion-Mode", conversion_mode)
+        if diagnostics:
+            self.send_header("X-MdFlow-Diagnostics", json.dumps(diagnostics, separators=(",", ":")))
+            math_warnings = diagnostics.get("equationFallback", math_warnings)
         if math_warnings:
             self.send_header("X-Equation-Warnings", str(math_warnings))
         style_policy = f"'self' 'nonce-{style_nonce}'" if style_nonce else "'self'"
@@ -432,7 +478,7 @@ class ConverterHandler(BaseHTTPRequestHandler):
         if not preview and (not isinstance(format_name, str) or format_name not in EXPORTS):
             self.send_problem(HTTPStatus.BAD_REQUEST, "Choose a download format from the app.")
             return
-        math_warnings = []
+        diagnostics = {}
         try:
             if preview:
                 supplied = payload.get("images", {})
@@ -440,10 +486,11 @@ class ConverterHandler(BaseHTTPRequestHandler):
                     raise ValueError("Choose valid image attachments.")
                 images, _ = collect_images({**markdown_images(document), **supplied})
                 result = convert(document, "html5", self.server.pandoc, images=images, image_mode="preview",
-                                 math_warnings=math_warnings)
+                                 diagnostics=diagnostics)
             else:
                 result = export_document(payload, document, "html" if rich else MARKDOWN_FORMAT,
-                                         "none" if template is None else template, self.server, format_name, math_warnings)
+                                         "none" if template is None else template, self.server, format_name,
+                                         diagnostics=diagnostics)
         except ValueError as error:
             self.send_problem(HTTPStatus.BAD_REQUEST, str(error))
             return
@@ -458,7 +505,7 @@ class ConverterHandler(BaseHTTPRequestHandler):
             self.send_problem(HTTPStatus.INTERNAL_SERVER_ERROR, message)
             return
         content_type = "text/html; charset=utf-8" if preview else EXPORTS[format_name][1]
-        self.send_bytes(HTTPStatus.OK, result, content_type, math_warnings=sum(math_warnings))
+        self.send_bytes(HTTPStatus.OK, result, content_type, diagnostics=diagnostics)
 
     def download_portable_update(self):
         if not self.server.updates.portable:
@@ -511,22 +558,23 @@ class ConverterHandler(BaseHTTPRequestHandler):
                 self.send_problem(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Choose a file up to 10 MB.")
                 return
             data = self.rfile.read(length)
-            document, input_format = converter_input(data, source)
+            diagnostics = {}
+            document, input_format = converter_input(data, source, diagnostics)
             word_pair = source == "docx" and output in WORD_OUTPUTS
             native = word_pair and self.server.word_renderer and self_contained_word(data)
             mode = None
-            math_warnings = []
             if editor_mode:
                 images, _ = collect_images(rich_images(document) if input_format == "html" else markdown_images(document))
                 result = convert(document, "html5", self.server.pandoc, images=images,
-                                 input_format=input_format, image_mode="preview", math_warnings=math_warnings)
+                                 input_format=input_format, image_mode="preview", diagnostics=diagnostics)
             elif native:
                 result = convert_with_word(data, output, self.server.word_renderer)
                 mode = "word"
+                diagnostics.clear()
             else:
                 if word_pair:
                     mode = "content"
-                result = export_document(options, document, input_format, None, self.server, output, math_warnings)
+                result = export_document(options, document, input_format, None, self.server, output, diagnostics=diagnostics)
         except WordConversionError as error:
             self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
             return
@@ -546,7 +594,7 @@ class ConverterHandler(BaseHTTPRequestHandler):
             self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, "This file could not be converted. Try another file or format.")
             return
         self.send_bytes(HTTPStatus.OK, result, CONVERTER_OUTPUTS[output][1], conversion_mode=mode,
-                        math_warnings=sum(math_warnings))
+                        diagnostics=diagnostics)
 
     def template_profile(self):
         importing = self.path == "/api/template/import"
@@ -583,8 +631,9 @@ class ConverterHandler(BaseHTTPRequestHandler):
             self.send_problem(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Choose a Word file up to 10 MB.")
             return
         document = self.rfile.read(length)
+        diagnostics = {}
         try:
-            check_word_package(document)
+            check_word_package(document, diagnostics=diagnostics)
         except ValueError as error:
             self.send_problem(HTTPStatus.BAD_REQUEST, str(error))
             return
@@ -592,14 +641,15 @@ class ConverterHandler(BaseHTTPRequestHandler):
             self.send_problem(HTTPStatus.BAD_REQUEST, "The Word file is damaged or uses an unsupported format.")
             return
         try:
-            result = convert(document, "html5", self.server.pandoc, input_format="docx", image_mode="preview")
+            result = convert(document, "html5", self.server.pandoc, input_format="docx", image_mode="preview",
+                             diagnostics=diagnostics)
         except subprocess.TimeoutExpired:
             self.send_problem(HTTPStatus.GATEWAY_TIMEOUT, "Import took too long. Try a smaller Word document.")
             return
         except (OSError, subprocess.CalledProcessError):
             self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, "This Word file could not be imported.")
             return
-        self.send_bytes(HTTPStatus.OK, result, "text/html; charset=utf-8")
+        self.send_bytes(HTTPStatus.OK, result, "text/html; charset=utf-8", diagnostics=diagnostics)
 
     def log_message(self, message, *args):
         pass

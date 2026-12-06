@@ -9,6 +9,7 @@ export function setupPageView({ getPDF, available, hasContent }) {
   let controller;
   let task;
   let observer;
+  let requestedTop = 0;
 
   function stop() {
     revision++;
@@ -56,6 +57,8 @@ export function setupPageView({ getPDF, available, hasContent }) {
         pages.append(canvas);
         observer.observe(canvas);
       }
+      viewport.scrollTop = requestedTop;
+      requestedTop = 0;
 
       async function renderPage(canvas) {
         const page = await pdf.getPage(Number(canvas.dataset.page));
@@ -84,5 +87,6 @@ export function setupPageView({ getPDF, available, hasContent }) {
   }
   paged.onclick = () => show(true);
   continuous.onclick = () => show(false);
-  return { refresh() { if (active) { stop(); timer = setTimeout(render, 350); } }, reset: () => show(false) };
+  return { refresh() { if (active) { stop(); timer = setTimeout(render, 350); } }, reset: () => show(false),
+    active: () => active, restore(top) { requestedTop = top; show(true); } };
 }

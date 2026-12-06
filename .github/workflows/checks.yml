@@ -1,0 +1,33 @@
+name: Check MdFlow
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: pandoc/actions/setup@v1
+        with:
+          version: '3.9.0.2'
+      - run: python -m unittest discover -s tests
+      - run: npm ci
+      - run: npm test
+        env:
+          MDFLOW_CHROME: /usr/bin/google-chrome
+      - run: npm run build
