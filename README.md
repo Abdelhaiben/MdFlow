@@ -1,10 +1,10 @@
 # MdFlow
 
-Turn Markdown into editable Word files and PDFs. MdFlow gives you a live preview, a Word editor, and a LaTeX workspace. Editing and conversion run on your device. If you enable AI Studio, you choose which text to send and where.
+MdFlow is a local-first Windows workspace for Markdown, Word, and LaTeX. Edit with a live preview, export to Word or PDF, and organize documents into projects. If you enable AI Studio, you choose which text to send and where.
 
 [**Download for Windows**](https://github.com/Abdelhaiben/MdFlow/releases/latest)
 
-![MdFlow's Markdown Split mode with an editable source and a formatted preview](.github/assets/workspace.png)
+![Markdown Split mode with a selected paragraph and the AI Studio Assistant ready to review its context](.github/assets/ai-assistant.png)
 
 ## From chat to Word
 
@@ -69,9 +69,13 @@ Use **Inspect** in the Markdown toolbar to go to a source issue, attach a missin
 
 Use **Projects** to group documents, share publishing presets, or export an `.mdflow` archive. Create a **LaTeX** document to edit multiple source files and preview PDFs using an optional, separately installed Tectonic compiler.
 
+![LaTeX Studio in dark mode with a project file tree, source editor, build diagnostic, and Assistant explanation](.github/assets/latex-studio.png)
+
 ## AI Studio
 
 AI Studio is off by default. Enable it in **Settings → AI Studio settings**, then connect your own API provider or an Ollama or LM Studio runtime. The Assistant shows the destination, model and exact context for every request. Review proposed edits before applying them. A local runtime can still route requests to the cloud, and cloud providers can charge for or retain requests according to their terms.
+
+![AI Studio change review with the original and proposed paragraph, plus Accept and Reject controls](.github/assets/ai-review.png)
 
 ## Updates
 
