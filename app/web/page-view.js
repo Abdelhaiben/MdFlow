@@ -1,5 +1,12 @@
 const get = id => document.getElementById(id);
 
+export async function pdfLibrary() {
+  const address = new URL("vendor/pdf.min.mjs", location.href).href;
+  const pdfjs = await import(address);
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdf.worker.min.mjs", location.href).href;
+  return pdfjs;
+}
+
 export function setupPageView({ getPDF, available, hasContent }) {
   const paged = get("word-paged"), continuous = get("word-continuous");
   const viewport = get("word-page-view"), pages = get("word-pages"), status = get("word-page-status");
@@ -30,10 +37,8 @@ export function setupPageView({ getPDF, available, hasContent }) {
     controller = request;
     status.textContent = "Preparing page preview…";
     try {
-      const module = new URL("vendor/pdf.min.mjs", location.href).href;
-      const [pdfjs, bytes] = await Promise.all([import(module), getPDF(request.signal)]);
+      const [pdfjs, bytes] = await Promise.all([pdfLibrary(), getPDF(request.signal)]);
       if (revision !== version) return;
-      pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdf.worker.min.mjs", location.href).href;
       const loading = pdfjs.getDocument({ data: bytes, isEvalSupported: false, disableFontFace: true });
       task = loading;
       const pdf = await loading.promise;

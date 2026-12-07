@@ -1,11 +1,11 @@
 const retryable = new Set(["AbortError", "InvalidStateError", "UnknownError"]);
 const week = 7 * 86400000;
 
-export function selectDocuments(rows, { view = "all", search = "", sort = "edited", now = Date.now() } = {}) {
+export function selectDocuments(rows, { view = "all", projectIds, search = "", sort = "edited", now = Date.now() } = {}) {
   const query = search.trim().toLocaleLowerCase();
   const order = sort === "name" ? (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })
     : sort === "created" ? (a, b) => b.createdAt - a.createdAt : (a, b) => b.updatedAt - a.updatedAt;
-  return rows.filter(row => (view !== "favorites" || row.favorite) && (view !== "recent" || row.updatedAt >= now - week)
+  return rows.filter(row => (!projectIds || projectIds.has(row.id)) && (view !== "favorites" || row.favorite) && (view !== "recent" || row.updatedAt >= now - week)
     && row.name.toLocaleLowerCase().includes(query)).sort((a, b) => order(a, b) || a.id.localeCompare(b.id));
 }
 
@@ -58,6 +58,7 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
     const date = Date.now();
     const tab = remember({ id: crypto.randomUUID(), kind, name: draft.name, revision: 0,
       createdAt: date, updatedAt: date, favorite: false }, draft, options);
+    tab.initialProject = options.projectId || null;
     tab.generation = Math.max(tab.generation, 1);
     tab.status = enabled() ? "saving" : "session";
     schedule(tab);
@@ -101,14 +102,15 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
         if (tab.missingAssets.length) throw new DOMException("This document has unavailable images. Export a copy to keep your edits.", "DataError");
         const draft = capture(tab);
         let saved;
-        try { saved = await storage.save(tab.id, tab.kind, draft, tab.revision, tab.favorite); }
+        try { saved = await storage.save(tab.id, tab.kind, draft, tab.revision, tab.favorite, tab.initialProject); }
         catch (error) {
           if (!enabled() || !retryable.has(error.name)) throw error;
-          saved = await storage.save(tab.id, tab.kind, draft, tab.revision, tab.favorite);
+          saved = await storage.save(tab.id, tab.kind, draft, tab.revision, tab.favorite, tab.initialProject);
         }
         rows.set(tab.id, { id: saved.id, kind: saved.kind, name: saved.name, revision: saved.revision,
           createdAt: saved.createdAt, updatedAt: saved.updatedAt, favorite: saved.favorite });
         tab.revision = saved.revision;
+        tab.initialProject = null;
         tab.favorite = saved.favorite;
         tab.savedGeneration = generation;
         tab.status = dirty(tab) ? "saving" : "saved";
@@ -122,8 +124,8 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
     });
   }
 
-  async function flushAll() {
-    const saved = await Promise.all([...tabs.values()].map(flush));
+  async function flushAll(ids = order) {
+    const saved = await Promise.all(ids.map(id => flush(tabs.get(id))));
     return saved.every(Boolean);
   }
 
@@ -183,7 +185,7 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
       clearTimeout(tab.timer);
       if (!tab.draft) { drop(id); rows.delete(id); continue; }
       Object.assign(tab, { revision: 0, savedGeneration: 0, generation: Math.max(1, tab.generation), favorite: false,
-        status: "session", error: null });
+        status: "session", error: null, initialProject: null });
       rows.set(id, { id, kind: tab.kind, name: tab.name, revision: 0, createdAt: tab.createdAt,
         updatedAt: tab.updatedAt, favorite: false });
     }

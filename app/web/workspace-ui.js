@@ -1,4 +1,5 @@
 import { selectDocuments } from "./workspace-documents.js";
+import { documentKindName as typeName } from "./latex-model.js";
 
 const get = id => document.getElementById(id);
 const node = (tag, className, text) => {
@@ -14,8 +15,7 @@ const button = (label, className, action) => {
   item.onclick = action;
   return item;
 };
-const typeName = kind => kind === "word" ? "Word" : "Markdown";
-const types = { word: "page", markdown: "code" };
+const types = { word: "page", markdown: "code", latex: "latex" };
 const headings = { all: "Documents", recent: "Recent", favorites: "Favorites" };
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
@@ -66,7 +66,7 @@ export function confirmWorkspace({ title, text, apply, discard = false, handle }
   });
 }
 
-export function setupWorkspaceUI({ model, current, open, close, action, create, scope, selectSort, retry, readExcerpt }) {
+export function setupWorkspaceUI({ model, current, open, close, action, create, scope, selectSort, retry, readExcerpt, move }) {
   const tabList = get("document-tabs");
   const libraryList = get("library-list");
   const search = get("library-search");
@@ -169,8 +169,8 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
     summary.setAttribute("aria-label", "Actions for " + row.name);
     summary.dataset.libraryAction = "more";
     const actions = node("div", "library-row-actions");
-    for (const [command, label] of [["rename", "Rename"], ["duplicate", "Duplicate"], ["delete", "Delete"]]) {
-      actions.append(button(label, "", () => { more.open = false; summary.focus(); void action(row, command); }));
+    for (const [command, label] of [["rename", "Rename"], ["move", "Move to project…"], ["duplicate", "Duplicate"], ["delete", "Delete"]]) {
+      actions.append(button(label, "", () => { more.open = false; summary.focus(); void (command === "move" ? move(row) : action(row, command)); }));
     }
     more.append(summary, actions);
     item.append(main, favorite, more);
@@ -179,15 +179,15 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
 
   function drawLibrary() {
     if (get("library-workspace").hidden) return;
-    const { view } = current();
-    const filter = { view, search: search.value, sort: sort.value };
+    const { view, project, projectIds } = current();
+    const filter = { view, projectIds, search: search.value, sort: sort.value };
     const rows = selectDocuments(model.rows(), filter);
-    const key = JSON.stringify([libraryState, filter, rows]);
+    const key = JSON.stringify([libraryState, filter.view, filter.search, filter.sort, project, rows]);
     if (key === libraryKey) return;
     libraryKey = key;
     const previous = document.activeElement?.closest("[data-row]")?.dataset.row;
     const previousAction = document.activeElement?.dataset.libraryAction;
-    get("library-title").textContent = headings[view] || headings.all;
+    get("library-title").textContent = project?.name || headings[view] || headings.all;
     get("library-location").textContent = get("library-title").textContent;
     get("library-count").textContent = libraryState !== "ready" ? "" : rows.length + (rows.length === 1 ? " document" : " documents");
     const state = get("library-state");
@@ -203,6 +203,14 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
       if (filter.search.trim()) {
         content.push(node("h2", "", "No matching documents"),
           button("Clear search", "button button-outline", () => { search.value = ""; drawLibrary(); search.focus(); }));
+      } else if (project) {
+        content.push(node("h2", "", "This project is empty"),
+          node("p", "", "Create a document here or move one from All Documents."));
+        const actions = node("div", "library-empty-actions");
+        actions.append(button("New Markdown document", "button button-primary", () => create("markdown")),
+          button("New Word document", "button button-outline", () => create("word")),
+          button("New LaTeX document", "button button-outline", () => create("latex")));
+        content.push(actions);
       } else if (view !== "all") {
         content.push(node("h2", "", view === "favorites" ? "No favorites yet" : "No recently edited documents"),
           button("Browse documents", "button button-outline", () => scope("all")));

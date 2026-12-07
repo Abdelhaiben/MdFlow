@@ -1,6 +1,6 @@
 # MdFlow
 
-Turn Markdown from ChatGPT, Claude, or Gemini into editable Word files and PDFs. MdFlow gives you a live preview and a Word editor for final touches. Your documents stay on your device.
+Turn Markdown into editable Word files and PDFs. MdFlow gives you a live preview, a Word editor, and a LaTeX workspace. Editing and conversion run on your device. If you enable AI Studio, you choose which text to send and where.
 
 [**Download for Windows**](https://github.com/Abdelhaiben/MdFlow/releases/latest)
 
@@ -41,11 +41,11 @@ Drag the divider to resize the editor and preview. Pick a table style under **Pr
 
 All three downloads run on x64 Windows 10 (22H2) and Windows 11. Both installers add MdFlow to the Start menu.
 
-| Download | Approx. size | When to use it |
-| --- | ---: | --- |
-| **Compact setup** | 87 MB | Recommended. Setup uses the existing WebView2 Runtime or downloads it from Microsoft if needed. |
-| **Full offline setup** | 398 MB | Installs entirely offline and includes the WebView2 Runtime. |
-| **Portable ZIP** | 67 MB | Extract the ZIP, double-click **Start MdFlow.cmd**, and leave the launcher open while you work. |
+| Download | When to use it |
+| --- | --- |
+| **Compact setup** | Recommended. Setup uses the existing WebView2 Runtime or downloads it from Microsoft if needed. |
+| **Full offline setup** | Installs entirely offline and includes the WebView2 Runtime. |
+| **Portable ZIP** | Extract the ZIP, double-click **Start MdFlow.cmd**, and leave the launcher open while you work. |
 
 Chrome or Edge enables PDF export and Page View. With Microsoft Word installed, the Converter can preserve the layout of eligible DOCX files when exporting to PDF, RTF, or ODT.
 
@@ -67,6 +67,12 @@ Paste with **Ctrl+V**. MdFlow keeps recognizable Markdown and can recover headin
 
 Use **Inspect** in the Markdown toolbar to go to a source issue, attach a missing image, or review an equation that fell back to TeX. Table-width findings are estimates. Imports and exports show detected conversion warnings. **Settings → Use solid surfaces** disables glass in either theme.
 
+Use **Projects** to group documents, share publishing presets, or export an `.mdflow` archive. Create a **LaTeX** document to edit multiple source files and preview PDFs using an optional, separately installed Tectonic compiler.
+
+## AI Studio
+
+AI Studio is off by default. Enable it in **Settings → AI Studio settings**, then connect your own API provider or an Ollama or LM Studio runtime. The Assistant shows the destination, model and exact context for every request. Review proposed edits before applying them. A local runtime can still route requests to the cloud, and cloud providers can charge for or retain requests according to their terms.
+
 ## Updates
 
 MdFlow checks for a stable update when it opens. Choose **Update now** to download and apply the update, or **Later** to continue working. The portable edition downloads the new ZIP for you to extract. Use **Settings → Updates** to check manually or adjust that preference.
@@ -76,6 +82,8 @@ QuillLatch 2.5.2 users can follow their existing update notice to install MdFlow
 If you’re using MdFlow 2.6.0, [download and install the latest version once](https://github.com/Abdelhaiben/MdFlow/releases/latest). It reconnects updates after the repository rename and keeps your saved work.
 
 ## Run from source
+
+See the [project guide](AGENTS.md) for architecture, design, testing, and release documentation.
 
 Put Python 3.10+ and Pandoc 3.8+ on `PATH`, then open **Start MdFlow.cmd**. To rebuild the editor bundle after changing the frontend, use Node.js 22.13+ and run `npm ci` followed by `npm run build`.
 

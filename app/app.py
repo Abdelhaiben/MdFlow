@@ -1,6 +1,7 @@
 """Serve the Markdown editor and convert documents using the local Pandoc binary."""
 
 import argparse
+import base64
 import errno
 from html import escape
 from http.client import HTTPConnection, HTTPException
@@ -20,12 +21,17 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import webbrowser
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as DecompressionError
 
+from ai_studio import AIError, BODY_LIMIT as AI_BODY_LIMIT, Studio
 from export_options import IMAGE_URI, LOGO_LIMIT, PdfUnavailable, collect_images, document_html, pdf_browser, render_pdf, rich_images
+from latex_compiler import LatexCompiler
+from latex_sources import SOURCE_LIMIT, SOURCE_TRANSPORT_LIMIT, export_source_zip, import_source_zip, validate_tree
 from markdown_math import normalize_math
+from project_archive import LIMIT as ARCHIVE_LIMIT, TRANSPORT_LIMIT, pack_project, read_json, unpack_project
 from template_profiles import MARGINS, PRESETS, TABLE_STYLES, extract_profile, validate_profile
 from updates import VERSION, UpdateChecker, download_update
 from word_conversion import WORD_OUTPUTS, WordConversionError, convert_with_word, self_contained_word, word_renderer
@@ -121,6 +127,8 @@ def convert(document, output_format, pandoc, template="modern", *,
         command.append("--output=-")
     elif output_format == "html5":
         command += ["--wrap=none", "--mathml", "--id-prefix=md-"]
+    elif output_format == "latex":
+        command += ["--standalone", "--natbib", "--wrap=none"]
     else:
         command.append("--wrap=none")
     if output_format == MARKDOWN_WRITER and headings == "setext":
@@ -156,6 +164,33 @@ def convert(document, output_format, pandoc, template="modern", *,
     if output_format == "html5":
         return CELL_SHADE.sub(rb'\1 style="background-color:\2"\3', TABLE_STYLE.sub(table_alignment, output))
     return output
+
+
+def markdown_to_latex(payload, pandoc):
+    text = payload.get("markdown")
+    if not isinstance(text, str) or len(text.encode("utf-8")) > MARKDOWN_LIMIT:
+        raise ValueError("Choose a Markdown document up to 2 MB.")
+    images, figures = collect_images(payload.get("images", {}))
+    findings = {}
+    output = convert(normalize_math(text), "latex", pandoc, images=images, image_mode="archive",
+                     input_format="markdown-raw_html-yaml_metadata_block+tex_math_single_backslash", diagnostics=findings).decode("utf-8")
+    main = uuid4().hex
+    files = []
+    warnings = []
+    if findings.get("missingImages"):
+        warnings.append("Some images were unavailable. Their descriptions were preserved.")
+    if findings.get("equationFallback"):
+        warnings.append("Review equations that Pandoc could not convert.")
+    if re.search(r"\\cite[pt]?\b", output):
+        output = output.replace(r"\end{document}", "\\bibliography{references}\n\\end{document}", 1)
+        files.append({"id": uuid4().hex, "path": "references.bib", "data": "% Add BibTeX entries for the cited keys.\n"})
+        warnings.append("Add the cited entries to references.bib before publishing.")
+    files.extend({"id": uuid4().hex, "path": path, "data": base64.b64encode(data).decode("ascii")}
+                 for path, data in figures.items())
+    files.insert(0, {"id": main, "path": "main.tex", "data": output})
+    tree = {"version": 1, "imported": True, "main": main, "files": files}
+    validate_tree(tree)
+    return {"tree": tree, "warnings": warnings}
 
 
 def export_document(payload, document, input_format, template, server, format_name, math_warnings=None, diagnostics=None):
@@ -410,12 +445,22 @@ class ConverterHandler(BaseHTTPRequestHandler):
         if file_name == "web/index.html":
             nonce = secrets.token_urlsafe(18)
             payload = payload.replace(b"__EDITOR_STYLE_NONCE__", nonce.encode("ascii"))
+            payload = payload.replace(b"__AI_SESSION__", self.server.ai.token.encode("ascii"))
         self.send_bytes(HTTPStatus.OK, payload, content_type, nonce)
 
     def do_POST(self):
         address = f"http://{HOST}:{self.server.server_port}"
         if not self.allowed_host() or self.headers.get("Origin") != address:
             self.send_problem(HTTPStatus.FORBIDDEN, "Open the app using its local address.")
+            return
+        if self.path.startswith("/api/ai/"):
+            self.ai_action(self.path.removeprefix("/api/ai/"))
+            return
+        if self.path in {"/api/project/export", "/api/project/import"}:
+            self.project_archive()
+            return
+        if self.path.startswith("/api/latex/"):
+            self.latex_action(self.path.removeprefix("/api/latex/"))
             return
         if self.path == "/api/word/import":
             self.import_word()
@@ -507,6 +552,60 @@ class ConverterHandler(BaseHTTPRequestHandler):
         content_type = "text/html; charset=utf-8" if preview else EXPORTS[format_name][1]
         self.send_bytes(HTTPStatus.OK, result, content_type, diagnostics=diagnostics)
 
+    def ai_action(self, action):
+        header = self.headers.get("X-MdFlow-AI", "")
+        if (not header.isascii() or not secrets.compare_digest(header, self.server.ai.token) or
+                self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            self.send_problem(HTTPStatus.FORBIDDEN, "This AI Studio session is unauthorized.")
+            return
+        if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
+            self.send_problem(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send an AI Studio JSON request.")
+            return
+        try:
+            sizes = self.headers.get_all("Content-Length", [])
+            size = int(sizes[0]) if len(sizes) == 1 else 0
+            if not 0 < size <= AI_BODY_LIMIT:
+                raise AIError("The AI Studio request size is invalid.", 413)
+            self.connection.settimeout(12)
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                raise ValueError()
+            if action == "generate":
+                self.ai_stream(data)
+                return
+            output = self.server.ai.models(data) if action == "models" else self.server.ai.configure(action, data)
+            self.send_bytes(HTTPStatus.OK, json.dumps(output).encode(), "application/json")
+        except AIError as error:
+            self.send_bytes(error.status, json.dumps({"message": str(error), "retry": error.retry}).encode(), "application/json")
+        except (ValueError, UnicodeError, RecursionError, TimeoutError):
+            self.send_problem(HTTPStatus.BAD_REQUEST, "The AI Studio request is invalid.")
+
+    def ai_stream(self, data):
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def send(event):
+            self.wfile.write((json.dumps(event, ensure_ascii=True) + "\n").encode("ascii"))
+            self.wfile.flush()
+
+        stream = self.server.ai.stream(data)
+        try:
+            for event in stream:
+                send(event)
+        except (OSError, UnicodeError):
+            pass
+        except AIError as error:
+            try:
+                send({"type": "error", "message": str(error), "retry": error.retry})
+            except OSError:
+                pass
+        finally:
+            stream.close()
+
     def download_portable_update(self):
         if not self.server.updates.portable:
             self.send_problem(HTTPStatus.NOT_FOUND, "Update from the MdFlow desktop window.")
@@ -596,6 +695,79 @@ class ConverterHandler(BaseHTTPRequestHandler):
         self.send_bytes(HTTPStatus.OK, result, CONVERTER_OUTPUTS[output][1], conversion_mode=mode,
                         diagnostics=diagnostics)
 
+    def project_archive(self):
+        exporting = self.path.endswith("/export")
+        expected = "application/json" if exporting else "application/zip"
+        if self.headers.get_content_type() != expected:
+            self.send_problem(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Choose an MdFlow project archive.")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= (TRANSPORT_LIMIT if exporting else ARCHIVE_LIMIT):
+                raise ValueError("Choose a project up to 32 MB.")
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError("The project archive upload is incomplete.")
+            if exporting:
+                body, content_type = pack_project(read_json(data)), "application/zip"
+            else:
+                body = json.dumps(unpack_project(data), ensure_ascii=False).encode("utf-8")
+                content_type = "application/json"
+        except (ValueError, TypeError, KeyError, OSError, BadZipFile, DecompressionError, RuntimeError, EOFError) as error:
+            message = str(error) if type(error) is ValueError else "This MdFlow project archive could not be read."
+            self.send_problem(HTTPStatus.BAD_REQUEST, message)
+            return
+        self.send_bytes(HTTPStatus.OK, body, content_type)
+
+    def latex_action(self, action):
+        if action not in {"engine", "compile", "cancel", "import", "export", "markdown"}:
+            self.send_problem(HTTPStatus.NOT_FOUND, "This LaTeX action is unavailable.")
+            return
+        expected = "application/zip" if action == "import" else "application/json"
+        if self.headers.get_content_type() != expected:
+            self.send_problem(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Choose a LaTeX source project.")
+            return
+        limit = SOURCE_LIMIT if action == "import" else 8192 if action in {"engine", "cancel"} else SOURCE_TRANSPORT_LIMIT
+        compiler = self.server.latex_compiler
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= limit:
+                raise ValueError("The LaTeX request exceeds its size limit.")
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError("The LaTeX request is incomplete.")
+            if action == "import":
+                result = import_source_zip(data)
+            else:
+                payload = read_json(data)
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid LaTeX request.")
+                if action == "engine":
+                    result = compiler.test(payload.get("engine"))
+                elif action == "compile":
+                    result = compiler.compile(payload)
+                elif action == "cancel":
+                    job = payload.get("job")
+                    if not isinstance(job, str):
+                        raise ValueError("Invalid LaTeX build request.")
+                    compiler.cancel(job)
+                    result = {}
+                elif action == "markdown":
+                    result = markdown_to_latex(payload, self.server.pandoc)
+                else:
+                    body = export_source_zip(payload.get("tree"))
+                    self.send_bytes(HTTPStatus.OK, body, "application/zip")
+                    return
+            body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+        except (ValueError, TypeError, OSError, BadZipFile, DecompressionError, RuntimeError, EOFError) as error:
+            message = str(error) if type(error) is ValueError else "The LaTeX action could not be completed."
+            self.send_problem(HTTPStatus.BAD_REQUEST, message)
+            return
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+            self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, "Pandoc could not convert this Markdown document.")
+            return
+        self.send_bytes(HTTPStatus.OK, body, "application/json")
+
     def template_profile(self):
         importing = self.path == "/api/template/import"
         expected = WORD_TYPE if importing else "application/json"
@@ -656,6 +828,11 @@ class ConverterHandler(BaseHTTPRequestHandler):
 
 
 class ConverterServer(ThreadingHTTPServer):
+    def __init__(self, *args, **kwargs):
+        self.latex_compiler = LatexCompiler()
+        self.ai = Studio()
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.allow_reuse_address = False
@@ -716,6 +893,14 @@ def main():
         raise
 
     with server:
+        if os.name == "nt" and (args.desktop or bundled_pandoc.is_file()):
+            from hashlib import sha256
+            from tempfile import gettempdir
+            root = Path(os.environ.get("LOCALAPPDATA") or gettempdir()) / "Markdown to Word" / "AI Studio"
+            override = os.environ.get("MDFLOW_AI_PROFILE")
+            profile = ("desktop" if args.desktop else
+                       "portable-" + sha256(str(ROOT).lower().encode()).hexdigest()[:20])
+            server.ai = Studio((Path(override) if override else root / profile) / "settings.dpapi")
         server.pandoc = pandoc
         server.pdf_browser = pdf_browser()
         server.word_renderer = word_renderer()
@@ -725,6 +910,7 @@ def main():
         if args.desktop:
             def stop_on_launcher_exit():
                 sys.stdin.buffer.read()
+                server.ai.close()
                 server.shutdown()
 
             Thread(target=stop_on_launcher_exit, daemon=True).start()
@@ -736,6 +922,8 @@ def main():
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            server.ai.close()
 
 
 if __name__ == "__main__":

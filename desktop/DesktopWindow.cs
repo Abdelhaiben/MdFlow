@@ -166,6 +166,21 @@ internal sealed class DesktopWindow : Form
                 _ = UpdateAsync(version);
             if (type.GetString() == "update-draft-ready" && root.TryGetProperty("ready", out var ready))
                 updateDraftReady?.TrySetResult(ready.ValueKind == JsonValueKind.True);
+            if (type.GetString() == "pick-tectonic" && !closing.IsCancellationRequested && !updating)
+            {
+                using var picker = new OpenFileDialog
+                {
+                    Title = "Select Tectonic",
+                    Filter = "Tectonic executable (tectonic.exe)|tectonic.exe",
+                    CheckFileExists = true,
+                    RestoreDirectory = true,
+                };
+                if (picker.ShowDialog(this) == DialogResult.OK)
+                    editor.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                    {
+                        type = "picked-tectonic", path = picker.FileName,
+                    }));
+            }
         }
         catch (JsonException)
         {

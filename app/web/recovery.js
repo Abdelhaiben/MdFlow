@@ -1,4 +1,5 @@
 import { loadHistory } from "./draft-storage.js";
+import { documentKindName, latexMain } from "./latex-model.js";
 
 export function setupRecovery({ capture, restore, persistent, storage, report, documentFor }) {
   const dialog = document.getElementById("history-dialog");
@@ -40,7 +41,7 @@ export function setupRecovery({ capture, restore, persistent, storage, report, d
       const detail = document.createElement("small");
       item.type = "button";
       item.className = "history-entry button button-quiet";
-      item.textContent = `${entry.draft.name || "Document"} · ${entry.workspace === "word" ? "Word" : "Markdown"}`;
+      item.textContent = (entry.draft.name || "Document") + " · " + documentKindName(entry.workspace);
       detail.textContent = `${entry.reason} · ${new Date(entry.date).toLocaleString()}`;
       item.append(detail);
       item.setAttribute("aria-pressed", "false");
@@ -48,7 +49,10 @@ export function setupRecovery({ capture, restore, persistent, storage, report, d
         list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
         item.setAttribute("aria-pressed", "true");
         selected = entry;
-        const content = entry.draft.markdown ?? new DOMParser().parseFromString(entry.draft.html || "", "text/html").body.textContent;
+        const tree = entry.draft.latex;
+        const content = tree ? tree.files.map(file => file.path + (file.id === tree.main ? " (main)" : "")).join("\n") +
+          "\n\n" + latexMain(tree).data : entry.draft.markdown ??
+          new DOMParser().parseFromString(entry.draft.html || "", "text/html").body.textContent;
         preview.textContent = content.slice(0, 2500) || "Empty draft";
         apply.disabled = Boolean(entry.missingAssets?.length);
         if (apply.disabled) preview.textContent += "\n\nThis version has unavailable images and couldn’t be restored safely.";

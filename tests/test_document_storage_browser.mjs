@@ -98,7 +98,7 @@ test("document persistence and migration in Chromium", {
     const navigation = await browser.call("Page.navigate", { url: "http://127.0.0.1:" + server.address().port });
     assert.equal(navigation.errorText, undefined);
     const first = await fixtureResult(browser);
-    assert.equal(first.length, 2);
+    assert.equal(first.length, 3);
     await browser.call("Page.navigate", { url: "http://127.0.0.1:" + server.address().port + "/reload" });
     // Wait for the new document so an already resolved promise from the first page cannot satisfy this check.
     for (let retry = 0; retry < 100; retry++) {

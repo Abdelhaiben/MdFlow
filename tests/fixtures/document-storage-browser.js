@@ -1,5 +1,6 @@
 import { createDocumentStorage, workspaceIds } from "../../app/web/document-storage.js";
 import { loadDrafts, loadHistory, loadTemplates, openTransaction } from "../../app/web/draft-storage.js";
+import { latexStarter } from "../../app/web/latex-templates.js";
 
 const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
 const jpeg = "data:image/jpeg;base64,/9j/2Q==";
@@ -193,6 +194,45 @@ async function verifyStorage(storage) {
   checks.push("document CRUD, sparse recent index, independent documents, revision conflicts, asset quota rollback and history retention");
 }
 
+async function verifyProjects(storage) {
+  const legacy = await storage.read(workspaceIds.markdown);
+  equal((await storage.listProjects()).assignments, {}, "Existing documents must begin unassigned");
+  const first = await storage.createProject("Field notes");
+  const second = await storage.createProject("Field notes");
+  equal(second.name, "Field notes (2)", "Duplicate project names receive a suffix");
+  const preset = await storage.storePreset({ name: "Proof", template: "modern", paper: "A4", orientation: "landscape",
+    tableStyle: "striped", header: "Field notes", footer: "", pageNumbers: true, toc: false }, null, first.id);
+  await storage.updateProject(first.id, { name: "Field report", defaultPreset: preset.id });
+  await storage.moveToProject(legacy.id, first.id);
+  equal(await storage.read(legacy.id), legacy, "Moving must preserve the exact saved document and revision");
+  const snapshot = await storage.readProject(first.id);
+  equal(snapshot.project.defaultPreset, preset.id, "Project defaults survive storage");
+  equal(snapshot.documents.map(row => row.id), [legacy.id], "Project export contains just members");
+  const imported = await storage.importProject(snapshot, snapshot.assets);
+  const roundTrip = await storage.readProject(imported.id);
+  equal(roundTrip.project.name, "Field report (2)", "Import must make a new project");
+  assert(roundTrip.documents[0].id !== legacy.id, "Imported documents receive new IDs");
+  assert(roundTrip.project.defaultPreset !== preset.id, "Imported presets receive new IDs");
+  equal(roundTrip.documents[0].assetIds, legacy.assetIds, "Import must preserve referenced image hashes");
+  await storage.deleteProject(imported.id);
+  assert(await storage.read(roundTrip.documents[0].id), "Deleting a project keeps its documents");
+  await storage.remove(roundTrip.documents[0].id, 1);
+  const write = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (...args) {
+    if (this.name === "document-list") throw new DOMException("Simulated quota", "QuotaExceededError");
+    return write.apply(this, args);
+  };
+  try { await rejects(storage.importProject(snapshot, snapshot.assets), "QuotaExceededError"); }
+  finally { IDBObjectStore.prototype.put = write; }
+  equal((await storage.listProjects()).projects.map(row => row.id), [first.id, second.id], "Failed imports must roll back projects");
+  equal((await storage.list()).length, 2, "Failed imports must roll back documents");
+  await storage.moveToProject(legacy.id, second.id);
+  await storage.deleteProject(second.id);
+  equal((await storage.listProjects()).assignments, {}, "Deleting a project returns its members to the library");
+  await storage.moveToProject(legacy.id, first.id);
+  checks.push("project membership, presets, atomic archive import, rollback and safe deletion");
+}
+
 async function verifyReload(storage) {
   const { session } = await storage.readSession();
   equal(session, { version: 1, open: [workspaceIds.markdown, "missing-id", workspaceIds.word], active: workspaceIds.word,
@@ -200,6 +240,9 @@ async function verifyReload(storage) {
       [workspaceIds.word]: { paged: true, wordAnchor: 5, wordHead: 8 } } },
     "Session order and editor state must survive browser reload");
   equal((await storage.loadWorkspace()).drafts, legacyDrafts, "Committed documents and assets must survive a fresh page");
+  const catalog = await storage.listProjects();
+  equal(catalog.projects[0].name, "Field report", "Project metadata survives a fresh page");
+  equal(catalog.assignments[workspaceIds.markdown], catalog.projects[0].id, "Membership survives reload");
   equal((await storage.listMetadata()).find(row => row.id === workspaceIds.markdown).favorite, true, "Favorites survive a fresh page");
   const transaction = IDBDatabase.prototype.transaction;
   let closed = false;
@@ -211,6 +254,22 @@ async function verifyReload(storage) {
   finally { IDBDatabase.prototype.transaction = transaction; }
 
   const active = await storage.read(workspaceIds.markdown);
+  const draft = latexStarter("article");
+  const source = await storage.save("latex-integration", "latex", draft, 0, false, catalog.projects[0].id);
+  equal((await storage.listMetadata()).find(row => row.id === source.id).kind, "latex", "LaTeX should appear in metadata");
+  equal((await storage.listProjects()).assignments[source.id], catalog.projects[0].id, "New LaTeX documents inherit project membership");
+  await storage.storeVersions([{ id: "latex-history", date: 5000, reason: "Before moving a TeX file",
+    documentId: source.id, workspace: "latex", draft }]);
+  const imported = await storage.readProject(catalog.projects[0].id);
+  const copy = await storage.importProject(imported, imported.assets);
+  const snapshot = await storage.readProject(copy.id);
+  const copied = snapshot.documents.find(row => row.kind === "latex");
+  const copiedDraft = (await storage.resolve(copied.id)).draft;
+  equal(copiedDraft.latex, { ...draft.latex, imported: true }, "The archive must preserve the source tree and require trust on compile");
+  assert(copied.id !== source.id, "Archive export must preserve the original document");
+  equal((await storage.readVersions(source.id))[0].draft, draft, "Recovery must preserve all source files");
+  await storage.update(source.id, "latex", draft, 1);
+  await rejects(storage.update(source.id, "latex", draft, 1), "ConflictError");
   const tx = await openTransaction(["document-assets"], "readwrite");
   const done = completion(tx);
   tx.objectStore("document-assets").delete(active.assetIds[0]);
@@ -220,6 +279,9 @@ async function verifyReload(storage) {
   const disabled = createDocumentStorage({ canPersist: () => false });
   await rejects(disabled.migrate({ markdown: legacyMarkdown }), "NotAllowedError");
   await rejects(disabled.create("word", legacyWord), "NotAllowedError");
+  await rejects(disabled.create("latex", draft), "NotAllowedError");
+  await rejects(disabled.createProject("Private project"), "NotAllowedError");
+  equal((await disabled.listProjects()).projects, [], "Turning off Remember draft purges saved projects");
   await rejects(disabled.saveWorkspace({ markdown: { draft: legacyMarkdown, revision: 0 } }, "markdown"), "NotAllowedError");
   await rejects(disabled.storeVersions([legacyHistory[0]]), "NotAllowedError");
   equal(await disabled.list(), [], "Remember draft off must write no document records");
@@ -246,6 +308,7 @@ globalThis.documentStorageTests = (async () => {
   else {
     await verifyMigration(storage);
     await verifyStorage(storage);
+    await verifyProjects(storage);
     sessionStorage.setItem("reload", "true");
   }
   return { checks };

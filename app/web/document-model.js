@@ -1,4 +1,8 @@
+import { validateLatexTree } from "./latex-model.js";
+
 export const documentSchema = 2;
+export const latexDocumentSchema = 3;
+export const documentSchemaFor = kind => kind === "latex" ? latexDocumentSchema : documentSchema;
 export const assetLimit = 64 * 1024 * 1024;
 const contentLimit = 64 * 1024 * 1024;
 const imageLimit = 16 * 1024 * 1024;
@@ -63,11 +67,13 @@ export function isTimestamp(value) {
 }
 
 export function validateDocument(document) {
-  if (!record(document) || ![1, documentSchema].includes(document.schema)) reject("Unsupported document schema.");
-  if (document.schema === documentSchema && typeof document.favorite !== "boolean") reject("Invalid favorite state.");
+  if (!record(document) || !(document.kind === "latex" ? document.schema === latexDocumentSchema : [1, documentSchema].includes(document.schema))) {
+    reject("Unsupported document schema.");
+  }
+  if (document.schema >= 2 && typeof document.favorite !== "boolean") reject("Invalid favorite state.");
   documentId(document.id);
   documentName(document.name);
-  if (document.kind !== "markdown" && document.kind !== "word") reject("Invalid document type.");
+  if (!["markdown", "word", "latex"].includes(document.kind)) reject("Invalid document type.");
   if (typeof document.content !== "string" || document.content.length > contentLimit) reject("Document content exceeds the local storage limit or is invalid.");
   if (!isTimestamp(document.createdAt) || !isTimestamp(document.updatedAt) || document.createdAt > document.updatedAt ||
       !Number.isSafeInteger(document.revision) || document.revision < 1) reject("Invalid document revision.");
@@ -86,7 +92,19 @@ export function validateDocument(document) {
     unique.add(reference[1]);
   }
   if (document.assetIds.length !== unique.size || document.assetIds.some(id => !unique.delete(id))) reject("Inconsistent document asset index.");
+  if (document.kind === "latex") {
+    if (document.references.length) reject("Invalid LaTeX document record.");
+    validateLatexTree(JSON.parse(document.content));
+  }
   return document;
+}
+
+export function validateArchiveDocument(document) {
+  validateDocument(document);
+  const settings = optionalFields(document.settings, ["template", ...layoutFields], layoutFlags);
+  const details = optionalFields(document.details, importFields, ["starter", "dirty", "imported", "autoName"]);
+  if (document.details.diagnostics != null) details.diagnostics = diagnostics(document.details.diagnostics);
+  return { ...document, settings, details };
 }
 
 function replaceImageSources(html, replace) {
@@ -128,8 +146,8 @@ export function validateAsset(asset, id) {
 }
 
 export async function prepareDocument(kind, draft, id, date = Date.now()) {
-  if (!record(draft) || (kind !== "markdown" && kind !== "word")) reject("Invalid document draft.");
-  let content = draft[kind === "markdown" ? "markdown" : "html"];
+  if (!record(draft) || !["markdown", "word", "latex"].includes(kind)) reject("Invalid document draft.");
+  let content = kind === "latex" ? JSON.stringify(validateLatexTree(draft.latex)) : draft[kind === "markdown" ? "markdown" : "html"];
   if (typeof content !== "string" || content.length > contentLimit) reject("Document content exceeds the local storage limit or is invalid.");
   const references = [];
   const assets = new Map();
@@ -168,7 +186,7 @@ export async function prepareDocument(kind, draft, id, date = Date.now()) {
   const details = optionalFields(draft, importFields, ["starter", "dirty", "imported", "autoName"]);
   if (kind === "word" && draft.diagnostics != null) details.diagnostics = diagnostics(draft.diagnostics);
   const document = validateDocument({
-    schema: documentSchema, id, kind, name: draft.name == null ? "Document" : draft.name,
+    schema: documentSchemaFor(kind), id, kind, name: draft.name == null ? "Document" : draft.name,
     content, settings, details, references, assetIds: [...assets.keys()], createdAt: date, updatedAt: date, revision: 1,
     favorite: false,
   });
@@ -195,6 +213,8 @@ export async function resolveDocument(document, assets) {
   if (document.kind === "markdown") {
     draft.markdown = document.content;
     draft.images = Object.fromEntries(document.references.filter(([, id]) => urls.has(id)).map(([path, id]) => [path, urls.get(id)]));
+  } else if (document.kind === "latex") {
+    draft.latex = JSON.parse(document.content);
   } else {
     draft.html = replaceImageSources(document.content, uri => {
       const match = assetURI.exec(uri);

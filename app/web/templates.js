@@ -6,7 +6,7 @@ const profileKeys = ["name", "heading", "body", "headingSize", "bodySize", "acce
 const presentationFields = { header: "", footer: "", tableStyle: "default" };
 const profileStyles = { heading: "--doc-heading-font", body: "--doc-body-font", headingSize: "--doc-title-size", bodySize: "--doc-size", spacing: "--doc-leading", accent: "--doc-heading" };
 
-export function setupTemplates({ request, selectors, saved, fileMode }) {
+export function setupTemplates({ request, selectors, saved, fileMode, projectTemplates }) {
   const dialog = get("template-dialog"), form = get("template-form"), existing = get("template-existing"), status = get("template-status");
   const logoInput = get("template-logo"), logoPreview = get("template-logo-preview"), logoImage = get("template-logo-image");
   const saveButton = form.querySelector("[type=submit]");
@@ -107,7 +107,7 @@ export function setupTemplates({ request, selectors, saved, fileMode }) {
       profile.logo = logo;
       const id = existing.value || `custom-${crypto.randomUUID()}`;
       const response = await request("template/validate", profile);
-      profiles = await saveTemplate(id, await response.json());
+      profiles = { ...await projectTemplates(), ...await saveTemplate(id, await response.json()) };
       options();
       dialog.close();
       saved(id);
@@ -118,7 +118,8 @@ export function setupTemplates({ request, selectors, saved, fileMode }) {
     }
   };
   return {
-    async load() { try { profiles = await loadTemplates() || {}; options(); } catch { status.textContent = "Saved templates could not be loaded."; } },
+    async load() { try { profiles = { ...await projectTemplates(), ...await loadTemplates() }; options(); } catch { status.textContent = "Saved templates could not be loaded."; } },
+    choices() { return Array.from(selectors[0].options, item => [item.textContent, item.value]); },
     get(id) { return Object.hasOwn(profiles, id) ? profiles[id] : null; },
     apply(element, id) {
       const profile = this.get(id);

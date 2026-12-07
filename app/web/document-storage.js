@@ -1,8 +1,10 @@
+import { builtInTemplates, customTemplate, projectName, publishingPreset, uniqueProjectName, validateProject } from "./project-model.js";
 import { openTransaction } from "./draft-storage.js";
 import {
-  assetLimit, documentId, documentName, documentSchema, isTimestamp, prepareDocument, prepareImage, resolveDocument,
+  assetLimit, documentId, documentName, documentSchema, documentSchemaFor, isTimestamp, latexDocumentSchema, prepareDocument, prepareImage, resolveDocument,
   validateAsset, validateDocument,
 } from "./document-model.js";
+import { validateLatexTree } from "./latex-model.js";
 
 const documents = "documents";
 const listing = "document-list";
@@ -18,6 +20,29 @@ const migrationKey = "migration";
 const workspaceKey = "workspace";
 const sessionKey = "workspace-session";
 const usageKey = "assetBytes";
+const projectKey = "projects-v1";
+const projectTemplatesKey = "project-templates-v1";
+
+async function projectCatalog(store) {
+  const catalog = await result(store(state).get(projectKey));
+  if (!catalog) return { version: 1, projects: [], assignments: {}, presets: [] };
+  if (catalog.version !== 1 || !Array.isArray(catalog.projects) || !Array.isArray(catalog.presets) || !catalog.assignments) {
+    throw dataError("The saved project catalog is unavailable.");
+  }
+  return catalog;
+}
+
+function ownedProject(catalog, id) {
+  const project = catalog.projects.find(row => row.id === id);
+  if (!project) throw dataError("This project is no longer available.");
+  return project;
+}
+
+function setAssignment(catalog, id, projectId) {
+  if (projectId) catalog.assignments[id] = ownedProject(catalog, projectId).id;
+  else delete catalog.assignments[id];
+}
+
 const kinds = ["markdown", "word"];
 export const workspaceIds = { markdown: "workspace:markdown", word: "workspace:word" };
 
@@ -56,7 +81,7 @@ function metadata(document) {
 }
 
 function validateMetadata(row) {
-  if (!row || ![1, documentSchema].includes(row.schema) || !kinds.includes(row.kind) ||
+  if (!row || !(row.kind === "latex" ? row.schema === latexDocumentSchema : kinds.includes(row.kind) && [1, documentSchema].includes(row.schema)) ||
       !isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt) || row.updatedAt < row.createdAt ||
       !Number.isSafeInteger(row.revision) || row.revision < 1) throw dataError("Invalid saved document listing.");
   documentId(row.id);
@@ -77,11 +102,14 @@ export function normalizeSession(value) {
     if (source.pane === 0 || source.pane === 1) view.pane = source.pane;
     if (["edit", "split", "preview"].includes(source.mode)) view.mode = source.mode;
     if (typeof source.paged === "boolean") view.paged = source.paged;
+    if (typeof source.latexFile === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(source.latexFile)) view.latexFile = source.latexFile;
+    if (typeof source.latexOutline === "boolean") view.latexOutline = source.latexOutline;
     return [[id, view]];
   }));
   return { version: 1, open, active: open.includes(value.active) ? value.active : null, views,
-    view: ["editor", "all", "recent", "favorites", "converter"].includes(value.view) ? value.view : "all",
-    sort: ["edited", "name", "created"].includes(value.sort) ? value.sort : "edited" };
+    view: ["editor", "all", "recent", "favorites", "converter", "project"].includes(value.view) ? value.view : "all",
+    sort: ["edited", "name", "created"].includes(value.sort) ? value.sort : "edited",
+    ...(value.view === "project" && validId(value.projectId) ? { projectId: value.projectId } : {}) };
 }
 
 function snapshotRecord(entry, document) {
@@ -314,13 +342,20 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     return save(id, kind, draft, revision);
   }
 
-  async function save(id, kind, draft, revision, favorite = false) {
+  async function save(id, kind, draft, revision, favorite = false, projectId = null) {
     requirePersistence();
     if (!Number.isSafeInteger(revision) || revision < 0) throw conflict();
     const prepared = await prepareDocument(kind, draft, documentId(id));
     prepared.document.favorite = favorite === true;
     return change(async store => {
       const { previous, next } = await nextRecord(store, prepared, revision);
+      if (!previous && projectId) {
+        const catalog = await projectCatalog(store);
+        if (catalog.projects.some(project => project.id === projectId)) {
+          setAssignment(catalog, id, projectId);
+          await result(store(state).put(catalog, projectKey));
+        }
+      }
       await writeDocument(store, next);
       await pruneAssets(store, new Set(previous?.assetIds));
       await insertAssets(store, prepared.assets);
@@ -337,7 +372,7 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     return change(async store => {
       const current = await result(store(documents).get(documentId(id)));
       if (!current || current.revision !== revision) throw conflict();
-      return writeDocument(store, { ...validateDocument(current), schema: documentSchema,
+      return writeDocument(store, { ...validateDocument(current), schema: documentSchemaFor(current.kind),
         favorite: current.favorite === true, ...fields, revision: revision + 1,
         updatedAt: edited ? Math.max(Date.now(), current.updatedAt) : current.updatedAt });
     });
@@ -349,8 +384,14 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const current = await result(store(documents).get(documentId(id)));
       if (!current || current.revision !== revision) throw conflict();
       const date = Date.now();
-      return writeDocument(store, { ...validateDocument(current), schema: documentSchema, favorite: false,
+      const copy = await writeDocument(store, { ...validateDocument(current), schema: documentSchemaFor(current.kind), favorite: false,
         id: crypto.randomUUID(), name, revision: 1, createdAt: date, updatedAt: date });
+      const catalog = await projectCatalog(store);
+      if (Object.hasOwn(catalog.assignments, id)) {
+        setAssignment(catalog, copy.id, catalog.assignments[id]);
+        await result(store(state).put(catalog, projectKey));
+      }
+      return copy;
     });
   }
 
@@ -361,6 +402,11 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       if (current.revision !== revision) throw conflict();
       await result(store(documents).delete(id));
       await result(store(listing).delete(id));
+      const catalog = await projectCatalog(store);
+      if (Object.hasOwn(catalog.assignments, id)) {
+        setAssignment(catalog, id, null);
+        await result(store(state).put(catalog, projectKey));
+      }
       await pruneAssets(store, new Set(validateDocument(current).assetIds));
       return true;
     });
@@ -395,7 +441,9 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     const prepared = [];
     const recent = new Map();
     for (const item of entries) {
-      if (!item || !isTimestamp(item.date) || !kinds.includes(item.workspace)) throw dataError("Invalid recovery version.");
+      if (!item || !isTimestamp(item.date) || !(kinds.includes(item.workspace) || item.workspace === "latex" && item.documentId)) {
+        throw dataError("Invalid recovery version.");
+      }
       recent.set(documentId(item.id), item);
     }
     for (const entry of [...recent.values()].sort((a, b) => b.date - a.date).slice(0, historyLimit)) {
@@ -475,7 +523,147 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     });
   }
 
+  function changeProjects(action) {
+    return change(async store => {
+      const catalog = await projectCatalog(store);
+      const value = await action(catalog, store);
+      await result(store(state).put(catalog, projectKey));
+      return value;
+    });
+  }
+
+  function createProject(name) {
+    return changeProjects(catalog => {
+      const project = { id: crypto.randomUUID(), name: uniqueProjectName(projectName(name), catalog.projects), defaultPreset: null };
+      catalog.projects.push(project);
+      return project;
+    });
+  }
+
+  function updateProject(id, { name, defaultPreset }) {
+    return changeProjects(catalog => {
+      const project = ownedProject(catalog, id);
+      if (name !== undefined) project.name = uniqueProjectName(projectName(name), catalog.projects.filter(row => row.id !== id));
+      if (defaultPreset !== undefined) {
+        if (defaultPreset !== null && !catalog.presets.some(preset => preset.id === defaultPreset)) throw dataError("This preset is no longer available.");
+        project.defaultPreset = defaultPreset;
+      }
+      return project;
+    });
+  }
+
+  function deleteProject(id) {
+    return changeProjects(catalog => {
+      ownedProject(catalog, id);
+      catalog.projects = catalog.projects.filter(project => project.id !== id);
+      for (const [document, project] of Object.entries(catalog.assignments)) {
+        if (project === id) delete catalog.assignments[document];
+      }
+      for (const preset of catalog.presets) if (preset.projectId === id) preset.projectId = null;
+    });
+  }
+
+  function moveToProject(id, projectId) {
+    return changeProjects(async (catalog, store) => {
+      if (!await result(store(documents).getKey(documentId(id)))) throw dataError("Save the document before moving it.");
+      setAssignment(catalog, id, projectId);
+    });
+  }
+
+  function storePreset(input, id = null, projectId = null) {
+    return changeProjects(catalog => {
+      const prior = id && catalog.presets.find(preset => preset.id === id);
+      if (id && !prior) throw dataError("This preset is no longer available.");
+      const preset = { ...publishingPreset(input), id: id || crypto.randomUUID(),
+        projectId: prior ? prior.projectId : projectId ? ownedProject(catalog, projectId).id : null };
+      if (prior) catalog.presets[catalog.presets.indexOf(prior)] = preset;
+      else catalog.presets.push(preset);
+      return preset;
+    });
+  }
+
+  function deletePreset(id) {
+    return changeProjects(catalog => {
+      catalog.presets = catalog.presets.filter(preset => preset.id !== id);
+      for (const project of catalog.projects) if (project.defaultPreset === id) project.defaultPreset = null;
+    });
+  }
+
+  function readProject(id) {
+    requirePersistence();
+    return transact([state, documents, assets, legacy], "readonly", async store => {
+      const catalog = await projectCatalog(store);
+      const project = ownedProject(catalog, id);
+      const members = Object.entries(catalog.assignments).filter(([, projectId]) => projectId === id);
+      if (members.length > 200) throw dataError("An archive can include up to 200 documents.");
+      const records = await Promise.all(members.map(([document]) => result(store(documents).get(document))));
+      const files = await collectAssets(store, records);
+      for (const [hash, file] of files) {
+        if (!file) throw dataError("An image is missing. Restore it before exporting this project.");
+        validateAsset(file, hash);
+      }
+      const presets = catalog.presets.filter(preset => preset.projectId === id || preset.id === project.defaultPreset);
+      const templates = { ...(await result(store(state).get(projectTemplatesKey))), ...(await result(store(legacy).get("templates"))) };
+      const references = new Set([...records.map(row => row.settings.template), ...presets.map(preset => preset.template)]);
+      return { project, documents: records, presets, assets: files, templates: Object.fromEntries(
+        [...references].filter(key => Object.hasOwn(templates, key)).map(key => [key, templates[key]])) };
+    });
+  }
+
+  function importProject(archive, files) {
+    const incoming = validateProject(archive.project);
+    const newIds = new Map(archive.documents.map(row => [documentId(row.id), crypto.randomUUID()]));
+    const presetIds = new Map(archive.presets.map(row => [documentId(row.id), crypto.randomUUID()]));
+    const templateIds = new Map(Object.keys(archive.templates).map(id => {
+      if (!customTemplate.test(id)) throw dataError("Invalid archive template.");
+      return [id, "custom-" + crypto.randomUUID()];
+    }));
+    if (newIds.size !== archive.documents.length || presetIds.size !== archive.presets.length ||
+        incoming.defaultPreset && !presetIds.has(incoming.defaultPreset)) throw dataError("Invalid archive identifiers.");
+    function templateFor(id) {
+      if (id == null || builtInTemplates.includes(id)) return id;
+      if (!templateIds.has(id)) throw dataError("A referenced template is missing.");
+      return templateIds.get(id);
+    }
+    const copies = archive.documents.map(row => {
+      validateDocument(row);
+      for (const id of row.assetIds) {
+        if (!files.has(id)) throw dataError("A referenced image is missing.");
+      }
+      const { sourceDocument, ...details } = row.details;
+      if (newIds.has(sourceDocument)) details.sourceDocument = newIds.get(sourceDocument);
+      const content = row.kind === "latex"
+        ? JSON.stringify({ ...validateLatexTree(JSON.parse(row.content)), imported: true })
+        : row.content;
+      return { id: newIds.get(row.id), schema: documentSchemaFor(row.kind), kind: row.kind, name: row.name,
+        createdAt: row.createdAt, updatedAt: row.updatedAt, revision: 1, favorite: row.favorite === true,
+        content, settings: { ...row.settings, template: templateFor(row.settings.template) },
+        details, references: row.references, assetIds: row.assetIds };
+    });
+    return changeProjects(async (catalog, store) => {
+      const project = { id: crypto.randomUUID(), name: uniqueProjectName(incoming.name, catalog.projects),
+        defaultPreset: presetIds.get(incoming.defaultPreset) || null };
+      catalog.projects.push(project);
+      for (const row of archive.presets) {
+        const preset = publishingPreset(row);
+        catalog.presets.push({ ...preset, template: templateFor(preset.template), id: presetIds.get(row.id), projectId: project.id });
+      }
+      const templates = (await result(store(state).get(projectTemplatesKey))) || {};
+      for (const [source, id] of templateIds) templates[id] = archive.templates[source];
+      await result(store(state).put(templates, projectTemplatesKey));
+      await insertAssets(store, files);
+      for (const row of copies) {
+        await writeDocument(store, row);
+        setAssignment(catalog, row.id, project.id);
+      }
+      return project;
+    });
+  }
+
   return {
+    createProject, updateProject, deleteProject, moveToProject, storePreset, deletePreset, readProject, importProject,
+    listProjects: () => transact([state], "readonly", projectCatalog),
+    projectTemplates: () => canPersist() ? transact([state], "readonly", store => result(store(state).get(projectTemplatesKey))) : Promise.resolve({}),
     create, read, update, save, rename, duplicate, remove, saveAsset, storeVersions, readVersions, migrate, loadWorkspace, saveWorkspace, purge,
     favorite(id, favorite, revision) {
       if (typeof favorite !== "boolean") throw dataError("Invalid favorite state.");

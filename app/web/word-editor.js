@@ -4,6 +4,7 @@ import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
 import { Subscript } from "@tiptap/extension-subscript";
 import { Superscript } from "@tiptap/extension-superscript";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { closeHistory } from "@tiptap/pm/history";
 import DOMPurify from "dompurify";
 import { readLocalImage } from "./local-images.js";
 import { setupWordNavigation, WordNavigationDecorations } from "./word-navigation.js";
@@ -21,6 +22,8 @@ DOMPurify.addHook("uponSanitizeAttribute", (node, attribute) => {
     attribute.keepAttr = false;
   }
 });
+
+export const sanitizeProjectWord = html => cleanHTML(html).innerHTML;
 
 function cleanHTML(html, allowData = true) {
   const template = document.createElement("template");
@@ -889,6 +892,31 @@ export function createWordEditor({ onChange, styleNonce }) {
   return {
     load,
     toHTML,
+    aiText: () => view?.getText({ blockSeparator: "\n\n" }) || "",
+    aiSelection() {
+      if (!view) return null;
+      const { doc, selection } = view.state;
+      const { from, to, $from, $to } = selection;
+      if (from === to) return null;
+      let run = null;
+      if ($from.sameParent($to) && ["paragraph", "heading"].includes($from.parent.type.name)) {
+        $from.parent.forEach((child, position) => {
+          if (child.isText && $from.parentOffset >= position &&
+              $to.parentOffset <= position + child.nodeSize) {
+            run = child;
+          }
+        });
+      }
+      const safe = Boolean(run);
+      const original = doc.textBetween(from, to, "\n", "");
+      return { from, to, original, safe, valid: () => view?.state.doc === doc, apply(text) {
+        if (view?.state.doc !== doc || !safe || text.includes("\n") || doc.textBetween(from, to) !== original)
+          throw new Error("The Word text range has changed.");
+        const transaction = closeHistory(view.state.tr.replaceWith(from, to, view.schema.text(text, run.marks)));
+        view.view.dispatch(transaction);
+        view.view.dispatch(closeHistory(view.state.tr));
+      } };
+    },
     position: () => view ? { anchor: view.state.selection.anchor, head: view.state.selection.head } : null,
     select(anchor, head) {
       if (!view) return;

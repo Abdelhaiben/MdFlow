@@ -1,12 +1,12 @@
 import { minimalSetup } from "codemirror";
 import { isolateHistory } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { ensureSyntaxTree, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { createWordEditor } from "./word-editor.js";
+import { createWordEditor, sanitizeProjectWord } from "./word-editor.js";
 import { loadDrafts } from "./draft-storage.js";
 import { createDocumentStorage, workspaceIds } from "./document-storage.js";
 import { createWorkspaceDocuments } from "./workspace-documents.js";
@@ -20,12 +20,17 @@ import { setupRecovery } from "./recovery.js";
 import { setupMarkdownTools, cleanAIFraming, cleanMarkdown } from "./markdown-tools.js";
 import { setupPageView } from "./page-view.js";
 import { setupTemplates } from "./templates.js";
+import { setupProjects } from "./projects-ui.js";
+import { presetSettings } from "./project-model.js";
 import { createMarkdownSearch } from "./markdown-search.js";
 import { setupUpdates } from "./updates.js";
 import { setupSplitPane } from "./split-pane.js";
 import { chooseMarkdownView, effectiveMarkdownView, markdownViews, restoreMarkdownView } from "./markdown-view.js";
 import { setupInspector } from "./inspector.js";
 import { diagnosticMessages, equationMessage, readDiagnostics } from "./conversion-diagnostics.js";
+import { createLatexTree, documentKindName, isLatexText, latexMain } from "./latex-model.js";
+import { setupLatexStudio } from "./latex-studio.js";
+import { setupAIStudio } from "./ai-studio.js";
 
 const get = (id) => document.getElementById(id);
 const startUpdates = setupUpdates({ request, readStorage, downloadFile,
@@ -121,11 +126,14 @@ let activeTab = null;
 let tabTransition = 0;
 let mountingDocument = false;
 let libraryView = "all";
+let libraryProject = null;
+let markdownPublishing = {};
+let unavailableTemplate = null;
 let librarySort = "edited";
 let sessionTimer;
 let sessionWrites = Promise.resolve();
 let libraryRequest;
-const lastOpened = { markdown: null, word: null };
+const lastOpened = { markdown: null, word: null, latex: null };
 let wordDirty = false;
 let wordImported = false;
 let wordDiagnostics = {};
@@ -229,14 +237,63 @@ const workspace = createWorkspaceDocuments({
   changed: () => queueMicrotask(drawWorkspace),
 });
 const workspaceUI = setupWorkspaceUI({
-  model: workspace, current: () => ({ active: activeTab?.id, view: libraryView }),
+  model: workspace, current: () => ({
+    active: activeTab?.id, view: libraryView, project: projects.find(libraryProject),
+    projectIds: libraryProject ? new Set(workspace.rows().filter(row => projects.assigned(row.id) === libraryProject).map(row => row.id)) : null,
+  }),
   open: id => activateDocument(id), close: closeDocument, action: libraryAction,
   create: createDocument, scope: showLibrary, selectSort(value) { librarySort = value; scheduleSession(); },
-  retry: retryLibrary, readExcerpt: libraryExcerpt,
+  retry: retryLibrary, readExcerpt: libraryExcerpt, move: row => projects.move(row),
 });
 const recovery = setupRecovery({ capture: captureDraft, restore: restoreVersion, storage: documentStorage,
   documentFor: kind => activeTab?.kind === kind ? activeTab.id : undefined,
   persistent: () => canSaveDraft && rememberDrafts(), report: announce });
+const latex = setupLatexStudio({
+  request, report: announce, mark: workspace.mark, flush: workspace.flush, scheduleSession, styleNonce, fileMode,
+  persistent: rememberDrafts, saveVersion: reason => recovery.save("latex", reason), download: downloadFile,
+  ai: { enabled: () => studio.enabled(), explain: problem => studio.explain(problem) },
+});
+const studio = setupAIStudio({
+  current: () => activeTab,
+  selection: aiSelection,
+  valid: validAISelection,
+  hasText: () => activeTab?.kind !== "latex" || Boolean(latex.aiFile()),
+  fileLabel: () => activeTab?.kind === "latex" ? latex.aiFile()?.label || "Current source" : activeTab.name,
+  file: aiFile,
+  sources: aiSources,
+  read: readAISource,
+  focus() {
+    if (activeTab?.kind === "word") word.focus();
+    else if (activeTab?.kind === "latex") latex.focus();
+    else editor.focus();
+  },
+  closePanels() {
+    inspector.close();
+    setMarkdownOutline(false);
+    for (const id of ["word-navigation-toggle", "latex-outline-toggle"]) {
+      if (get(id).getAttribute("aria-expanded") === "true") get(id).click();
+    }
+  },
+  apply(target, text) {
+    if (operationPending() || !validAISelection(target)) throw new Error("Document changed. Review again from a fresh selection.");
+    target.apply(text);
+  },
+  async previewWord(markdown) {
+    const result = await request("preview", { markdown, images: {} });
+    const html = sanitizeProjectWord(await result.text());
+    const text = aiWordText(html);
+    if (!text.trim()) throw new Error("The Word conversion produced no editable text.");
+    return { html, text };
+  },
+  async createDraft(kind, text, wordDraft) {
+    if (operationPending()) throw new Error("Wait for the current document action to finish.");
+    const draft = kind === "word" ? { html: wordDraft.html, template: "modern", dirty: true } :
+      kind === "latex" ? { latex: createLatexTree([{ path: "main.tex", data: text }], "main.tex", true) } :
+      { markdown: text, template: "modern", images: {} };
+    if (await createDocument(kind, { ...draft, name: "Untitled " + documentKindName(kind) + " draft" }) === false)
+      throw new Error("The draft could not be opened.");
+  },
+});
 const markdownTools = setupMarkdownTools({ editor, preview: previewScroll,
   visible: () => activeWorkspace === "markdown" && markdownSplit.dataset.view === "split", sync: get("sync-scroll"),
   async replace(text, name) {
@@ -255,12 +312,28 @@ const pageView = setupPageView({ available: () => pdfAvailable && !fileMode, has
     return new Uint8Array(await response.arrayBuffer());
   },
 });
-const templates = setupTemplates({ request, fileMode, selectors: [wordTemplate, richTemplate], saved(id) {
+const templates = setupTemplates({ request, fileMode, projectTemplates: documentStorage.projectTemplates, selectors: [wordTemplate, richTemplate], saved(id) {
   const select = editingWord ? richTemplate : wordTemplate;
   select.value = id;
   select.dispatchEvent(new Event("change"));
   announce("Template saved.");
 } });
+const projects = setupProjects({
+  storage: documentStorage, request, templates, enabled: () => canSaveDraft && rememberDrafts(),
+  open: id => showLibrary("project", id),
+  selectProject: id => showLibrary(id ? "project" : "all", id, true),
+  current: () => activeWorkspace === "library" ? libraryProject : activeTab ? projects.assigned(activeTab.id) : null,
+  refreshDocuments: async () => {
+    await Promise.all([projects.refresh(), workspace.refresh()]);
+    drawWorkspace();
+  },
+  flush: (id, projectId) => id ? workspace.flush(workspace.get(id)) : workspace.flushAll(workspace.order()
+    .filter(tabId => projects.assigned(tabId) === projectId || workspace.get(tabId)?.initialProject === projectId)),
+  report: announce,
+  download: (blob, name) => downloadFile(blob, safeFilename(name, "mdflow")),
+  apply: applyPublishing, currentSettings: publishingSettings,
+  setBusy(value) { busy = value; updateButtons(); },
+});
 const converter = setupConverter({
   request, checkServer: ensureWordServer, fileMode,
   canPrint: () => pdfAvailable,
@@ -305,6 +378,7 @@ function applyPreferences() {
   document.documentElement.dataset.surface = solidSurfaces.checked ? "solid" : "glass";
   editorMount.dataset.font = fontInput.value;
   editorMount.dataset.size = sizeInput.value;
+  get("latex-editor").dataset.size = sizeInput.value;
   editor.dispatch({ effects: [
     wrapping.reconfigure(wrapInput.checked ? EditorView.lineWrapping : []),
     gutter.reconfigure(linesInput.checked ? lineNumbers() : []),
@@ -370,7 +444,7 @@ function saveSession() {
     }).filter(([, view]) => view));
     await documentStorage.saveSession({ version: 1, open, active: activeTab?.id,
       view: activeWorkspace === "library" ? libraryView : activeWorkspace === "converter" ? "converter" : "editor",
-      sort: librarySort, views });
+      sort: librarySort, views, projectId: libraryProject });
     return true;
   });
   sessionWrites = pending.catch(() => {});
@@ -397,6 +471,10 @@ async function forgetDrafts() {
     localStorage.removeItem(forgetKey);
     workspace.forget();
     recovery.forget();
+    await projects.refresh();
+    await templates.load();
+    if (libraryProject) showLibrary("all", null, true);
+    drawWorkspace();
   } catch {
     settingsProblem("This browser couldn’t remove its saved drafts. MdFlow will retry when reopened.");
     if (!settings.open) announce(settingStatus.textContent, true);
@@ -411,7 +489,7 @@ function operationPending() {
 }
 
 async function prepareUpdateDrafts() {
-  if (operationPending()) return false;
+  if (operationPending() || latex.building()) return false;
   const unsavedContent = workspace.order().some(id => workspace.dirty(workspace.get(id)));
   if (!rememberInput.checked && unsavedContent) {
     const dialog = get("update-draft-dialog");
@@ -436,13 +514,14 @@ function releaseUpdateDrafts() {
 
 function captureDraft(workspace) {
   if (activeTab?.kind !== workspace) return null;
+  if (workspace === "latex") return latex.capture();
   if (workspace === "markdown") {
     const markdown = editor.state.doc.toString();
-    return { markdown, name: outputName.value.trim() || activeTab.name, images: matchingImages(markdown), template: wordTemplate.value,
+    return { ...markdownPublishing, markdown, name: outputName.value.trim() || activeTab.name, images: matchingImages(markdown), template: unavailableTemplate || wordTemplate.value,
       tableStyle: markdownTableStyle.value, starter: markdownIsStarter, autoName: !fixedName };
   }
   if (!word.hasDraft()) return null;
-  return { html: word.toHTML(), name: wordName.value.trim() || activeTab.name, template: richTemplate.value, dirty: wordDirty,
+  return { html: word.toHTML(), name: wordName.value.trim() || activeTab.name, template: unavailableTemplate || richTemplate.value, dirty: wordDirty,
     imported: wordImported, originalName: importedName, source: wordSource, sourceDocument: wordSourceDocument,
     diagnostics: wordDiagnostics, ...wordLayout() };
 }
@@ -455,6 +534,9 @@ function isSavedStarter(draft) {
 
 function attachDraft(tab) {
   const draft = tab.draft;
+  if (tab.kind === "latex") { latex.attach(tab); return; }
+  unavailableTemplate = draft.template?.startsWith("custom-") && !templates.get(draft.template) ? draft.template : null;
+  get("document-template-warning").hidden = !unavailableTemplate;
   if (tab.kind === "word") {
     initializeWord(draft.html, draft, tab.wordState);
     if (!tab.wordState && tab.sessionView) {
@@ -465,6 +547,8 @@ function attachDraft(tab) {
     tab.wordState = null;
   } else {
     markdownImages = Object.assign(Object.create(null), draft.images);
+    const { toc, pageNumbers, paper, orientation, header, footer } = draft;
+    markdownPublishing = { toc, pageNumbers, paper, orientation, header, footer };
     wordTemplate.value = "modern";
     markdownTableStyle.value = "";
     setOption(wordTemplate, draft.template || "modern");
@@ -497,6 +581,47 @@ function wordLayout() {
     paper: get("word-paper-size").value, orientation: get("word-orientation").value,
     header: get("word-header").value, footer: get("word-footer").value,
     tableStyle: wordTableStyle.value || undefined };
+}
+
+function publishingSettings() {
+  const template = editingWord ? richTemplate.value : wordTemplate.value;
+  if (editingWord) return { ...wordLayout(), template, tableStyle: wordTableStyle.value };
+  const profile = templates.get(template);
+  const layout = Object.fromEntries(Object.entries(markdownPublishing).filter(([, value]) => value !== undefined));
+  return { header: profile?.header || "", footer: profile?.footer || "", pageNumbers: profile?.pageNumbers || false,
+    ...layout, template, tableStyle: markdownTableStyle.value };
+}
+
+function clearTemplateWarning() {
+  unavailableTemplate = null;
+  get("document-template-warning").hidden = true;
+}
+
+function applyPublishing({ settings: defaults, missing }) {
+  clearTemplateWarning();
+  const { template, tableStyle, ...layout } = defaults;
+  if (editingWord) {
+    richTemplate.value = template;
+    get("word-paper").dataset.template = template;
+    get("word-paper-size").value = layout.paper;
+    get("word-orientation").value = layout.orientation;
+    get("word-header").value = layout.header;
+    get("word-footer").value = layout.footer;
+    get("word-page-numbers").checked = layout.pageNumbers;
+    get("word-toc").checked = layout.toc;
+    wordTableStyle.value = tableStyle;
+    applyTemplateStyles();
+    wordChanged();
+  } else {
+    wordTemplate.value = template;
+    markdownTableStyle.value = tableStyle;
+    markdownPublishing = layout;
+    preview.dataset.template = template;
+    applyTemplateStyles();
+    updateEditor(true);
+    scheduleDraft();
+  }
+  announce(missing ? "The selected template is unavailable. Applied the publishing settings with Modern." : "Publishing settings applied.", missing);
 }
 
 function richPayload() {
@@ -678,16 +803,30 @@ function updateButtons() {
     const directSource = !editingWord && format === "markdown";
     button.disabled = busy || (directSource ? noText : !hasContent || fileMode || connectionLost) ||
       (format === "pdf" && !pdfAvailable);
-    if (format === "markdown-zip") button.hidden = !hasImages;
+    button.hidden = activeWorkspace === "latex" || format === "markdown-zip" && !hasImages;
   }
-  get("pdf-unavailable").hidden = pdfAvailable;
+  get("pdf-unavailable").hidden = activeWorkspace === "latex" || pdfAvailable;
+  downloadMenu.querySelector(".export-publishing").hidden = activeWorkspace === "latex";
   switchWord.disabled = fileMode || wordLoading || (connectionLost && !word.hasDraft());
   get("workspace-word").disabled = fileMode || wordLoading;
   get("replace-word").disabled = wordLoading || connectionLost;
   get("new-word").disabled = wordLoading;
+  get("markdown-to-latex").disabled = fileMode || busy || noText;
   get("copy-source").disabled = noText;
   if (activeWorkspace === "converter") converter.refresh();
 }
+
+get("markdown-to-latex").onclick = async () => {
+  const sourceTab = activeTab;
+  if (sourceTab?.kind !== "markdown" || operationPending()) return;
+  busy = true;
+  updateButtons();
+  try {
+    const draft = await latex.reviewMarkdown(captureDraft("markdown"));
+    if (draft && activeTab === sourceTab) await createDocument("latex", draft, true);
+  } catch (error) { announce(error.message, true); }
+  finally { busy = false; updateButtons(); }
+};
 
 function jumpToHeading(heading) {
   if (!heading) return;
@@ -945,6 +1084,7 @@ function replaceSource(text, importedName = "") {
 }
 
 function setWorkspace(mode) {
+  get("document-template-warning").hidden = true;
   activeWorkspace = mode;
   editingWord = mode === "word";
   const converting = mode === "converter";
@@ -952,6 +1092,7 @@ function setWorkspace(mode) {
   get("library-workspace").hidden = !library;
   markdownWorkspace.hidden = mode !== "markdown";
   wordWorkspace.hidden = !editingWord;
+  get("latex-workspace").hidden = mode !== "latex";
   converterWorkspace.hidden = !converting;
   for (const context of document.querySelectorAll("[data-command-context]")) {
     context.hidden = context.dataset.commandContext !== mode;
@@ -973,14 +1114,14 @@ function setWorkspace(mode) {
   get("new-document-menu").hidden = !library;
   downloadMenu.open = false;
   if (activeWorkspaceMenu) activeWorkspaceMenu.open = false;
-  for (const workspace of ["markdown", "word", "converter"]) {
+  for (const workspace of ["markdown", "word", "latex", "converter"]) {
     get(`workspace-${workspace}`).setAttribute("aria-pressed", String(workspace === mode));
   }
   for (const control of document.querySelectorAll("[data-library]")) {
     if (library && control.dataset.library === libraryView) control.setAttribute("aria-current", "page");
     else control.removeAttribute("aria-current");
   }
-  get("skip-editor").textContent = editingWord ? "Skip to Word editor"
+  get("skip-editor").textContent = mode === "latex" ? "Skip to LaTeX editor" : editingWord ? "Skip to Word editor"
     : mode === "converter" ? "Skip to file converter" : library ? "Skip to documents" : "Skip to Markdown editor";
   if (mode !== "word") pageView.reset();
   get("open-docx-note").hidden = !importedName;
@@ -990,8 +1131,99 @@ function setWorkspace(mode) {
   drawWorkspace();
 }
 
+function aiSelection() {
+  const tab = activeTab;
+  if (!tab) return null;
+  let range = tab.kind === "latex" ? latex.aiSelection() : tab.kind === "word" ? word.aiSelection() : null;
+  if (tab.kind === "markdown") {
+    const { doc, selection } = editor.state;
+    const { from, to } = selection.main;
+    if (from === to) return null;
+    const line = doc.lineAt(from);
+    const tree = ensureSyntaxTree(editor.state, to, 25);
+    const syntax = tree?.resolveInner(from, 1);
+    const prefix = /^(?: {0,3}(?:#{1,6}|[-+*]|\d+[.)]) +)?/u.exec(line.text)[0];
+    let permitted = Boolean(syntax);
+    for (let node = syntax; node; node = node.parent) {
+      if (!/^(Document|Paragraph|ATXHeading[1-6]|SetextHeading[12]|BulletList|OrderedList|ListItem)$/u.test(node.name))
+        permitted = false;
+    }
+    const prose = line.text.slice(prefix.length);
+    const mathDelimiters = doc.sliceString(0, line.from).match(/^\s*\$\$\s*$/gmu) || [];
+    const safe = permitted && to <= line.to && from >= line.from + prefix.length &&
+      mathDelimiters.length % 2 === 0 && !/[\\`*_~!\[\]<>|$&]/u.test(prose) &&
+      !/^\s*(?:>|:|-{2,}|={2,})/u.test(prose);
+    range = { from, to, original: doc.sliceString(from, to), safe, valid: () => editor.state.doc === doc, apply(insert) {
+      if (editor.state.doc !== doc || !safe) throw new Error("The Markdown text range has changed.");
+      const nextLine = line.text.slice(0, from - line.from) + insert + line.text.slice(to - line.from);
+      const nextPrefix = /^(?: {0,3}(?:#{1,6}|[-+*]|\d+[.)]) +)?/u.exec(nextLine)[0];
+      if (prefix !== nextPrefix || /^\s*(?:[-=:]{2,}|>)/u.test(nextLine.slice(nextPrefix.length)))
+        throw new Error("This replacement could change Markdown structure.");
+      editor.dispatch({ changes: { from, to, insert }, annotations: isolateHistory.of("full") });
+    } };
+  }
+  return range && { ...range, label: range.label ? tab.name + " / " + range.label : tab.name,
+    id: tab.id, generation: tab.generation, revision: tab.revision || "session" };
+}
+
+function validAISelection(target) {
+  return activeTab?.id === target.id && activeTab.generation === target.generation && target.valid() &&
+    (activeTab.kind !== "latex" || latex.position().latexFile === target.fileId);
+}
+
+function aiWordText(html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  template.content.querySelectorAll("script, style, img, video, audio, iframe, object, embed").forEach(node => node.remove());
+  for (const node of template.content.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, td, th, br, pre"))
+    node.append(document.createTextNode("\n"));
+  return template.content.textContent;
+}
+
+function aiFile() {
+  if (activeTab.kind === "latex") {
+    const file = latex.aiFile();
+    return file && { ...file, label: activeTab.name + " / " + file.label };
+  }
+  return { label: activeTab.name, text: activeTab.kind === "word" ? word.aiText() : editor.state.doc.toString() };
+}
+
+function aiSources() {
+  const sources = workspace.rows().filter(row => row.id !== activeTab.id).map(row => ({ id: row.id,
+    label: row.name + (row.kind === "latex" ? " · main source" : "") }));
+  if (activeTab.kind === "latex") {
+    for (const file of activeTab.draft.latex.files.filter(file => isLatexText(file.path)))
+      sources.unshift({ id: "source:" + file.id, label: activeTab.name + " / " + file.path });
+  } else sources.unshift({ id: activeTab.id, label: activeTab.name });
+  return sources;
+}
+
+async function readAISource(id) {
+  if (id === activeTab?.id) return aiFile();
+  if (id.startsWith("source:") && activeTab?.kind === "latex") {
+    const file = activeTab.draft.latex.files.find(item => item.id === id.slice(7));
+    return file && isLatexText(file.path) ? { label: activeTab.name + " / " + file.path, text: file.data } : null;
+  }
+  const tab = workspace.get(id);
+  const item = tab?.draft ? { metadata: tab, draft: tab.draft } : await documentStorage.resolve(id);
+  if (!item) return null;
+  const { metadata, draft } = item;
+  if (metadata.kind === "latex") {
+    const main = latexMain(draft.latex);
+    return { label: metadata.name + " / " + main.path, text: main.data };
+  }
+  return { label: metadata.name, text: metadata.kind === "word" ? aiWordText(draft.html) : draft.markdown };
+}
+
 function drawWorkspace() {
+  const project = projects.find(activeTab ? projects.assigned(activeTab.id) : libraryProject);
+  for (const crumb of document.querySelectorAll(".filename").values()) {
+    const label = crumb.closest("[data-command-context]")?.querySelector(".breadcrumb");
+    if (label) label.textContent = project?.name || "Documents";
+  }
+  projects.render();
   workspaceUI.render();
+  latex.updateDirtyFiles();
   if (activeTab) {
     const previous = get("draft-save-status").title;
     saveState(activeTab.status, activeTab.error);
@@ -1003,6 +1235,7 @@ function drawWorkspace() {
 }
 
 function viewPosition() {
+  if (activeTab?.kind === "latex") return latex.position();
   if (activeTab?.kind === "word") {
     const selection = word.position();
     return { wordAnchor: selection?.anchor, wordHead: selection?.head, wordTop: Math.round(get("word-canvas").scrollTop),
@@ -1023,6 +1256,8 @@ function stashDocument() {
     tab.pageTop = get("word-page-view").scrollTop;
     pageView.reset();
     tab.wordState = word.suspend();
+  } else if (tab.kind === "latex") {
+    latex.detach();
   } else {
     clearTimeout(previewTimer);
     previewRequest?.abort();
@@ -1032,6 +1267,12 @@ function stashDocument() {
 
 async function libraryExcerpt({ id, kind }) {
   const draft = workspace.get(id)?.draft;
+  if (kind === "latex") {
+    const tree = draft?.latex || (await documentStorage.resolve(id))?.draft?.latex;
+    if (!tree) return "";
+    const main = latexMain(tree);
+    return main.path + " · " + tree.files.length + (tree.files.length === 1 ? " source file" : " project files");
+  }
   const content = (draft ? draft[kind === "markdown" ? "markdown" : "html"]
     : (await documentStorage.read(id))?.content) || "";
   if (kind === "markdown") {
@@ -1074,6 +1315,7 @@ async function activateDocument(id, { internal = false, focus = true } = {}) {
     pane.setAttribute("role", "tabpanel");
     pane.setAttribute("aria-labelledby", "open-tab-" + tab.id);
     attachDraft(tab);
+    studio.switchDocument();
     updateButtons();
     if (tab.kind === "word" && (tab.paged ?? tab.sessionView?.paged)) pageView.restore(tab.pageTop || tab.sessionView?.pageTop || 0);
     announce(tab.missingAssets.length ? "Some saved images are unavailable. Export a copy to preserve edits." : "",
@@ -1086,6 +1328,7 @@ async function activateDocument(id, { internal = false, focus = true } = {}) {
     activeTab = previous;
     if (previous) { setWorkspace(previous.kind); attachDraft(previous); }
     else setWorkspace("library");
+    studio.switchDocument();
     announce(error.message || "This document could not be restored.", true);
     return false;
   } finally { mountingDocument = false; }
@@ -1096,13 +1339,15 @@ function leaveEditor(mode) {
   stashDocument();
   activeTab = null;
   setWorkspace(mode);
+  studio.switchDocument();
   closeRail();
   scheduleSession();
 }
 
-function showLibrary(view = libraryView) {
-  if (operationPending()) { announce("Wait for the current document action to finish."); return; }
-  libraryView = view;
+function showLibrary(view = libraryView, id = null, internal = false) {
+  if (!internal && operationPending()) { announce("Wait for the current document action to finish."); return; }
+  libraryProject = view === "project" && projects.find(id || libraryProject) ? id || libraryProject : null;
+  libraryView = libraryProject ? "project" : view === "project" ? "all" : view;
   leaveEditor("library");
   workspaceUI.view();
   void refreshLibrary();
@@ -1114,7 +1359,7 @@ function refreshLibrary() {
     return Promise.resolve();
   }
   if (!libraryRequest) {
-    libraryRequest = workspace.refresh().then(() => workspaceUI.state("ready"),
+    libraryRequest = Promise.all([workspace.refresh(), projects.refresh()]).then(() => { workspaceUI.state("ready"); drawWorkspace(); },
       () => workspaceUI.state("error")).finally(() => { libraryRequest = null; });
   }
   return libraryRequest;
@@ -1133,16 +1378,28 @@ async function retryLibrary() {
 }
 
 async function createDocument(kind, draft = null, internal = false) {
-  if (!internal && operationPending()) { announce("Wait for the current document action to finish."); return; }
+  if (!internal && operationPending()) { announce("Wait for the current document action to finish."); return false; }
   if (kind === "word" && fileMode) { announce("Open MdFlow with its Windows launcher to edit Word documents.", true); return; }
+  if (kind === "latex" && !draft) {
+    draft = await latex.createDraft();
+    if (!draft) return;
+  }
   const value = draft || (kind === "word" ? { html: "<p></p>", name: "Untitled Word document", template: "modern" }
     : { markdown: "", name: "Untitled Markdown document", template: "modern", autoName: true });
-  if (draft && !value.name) value.name = kind === "word" ? "Word document" : "Markdown document";
-  const tab = workspace.create(kind, value);
+  if (draft && !value.name) value.name = documentKindName(kind) + " document";
+  const project = activeWorkspace === "library" ? libraryProject : activeTab ? projects.assigned(activeTab.id) : null;
+  const preset = !draft && projects.defaultFor(project);
+  const preference = preset && presetSettings(preset, id => templates.get(id));
+  const tab = workspace.create(kind, preference ? { ...value, ...preference.settings } : value, { projectId: project });
   if (await activateDocument(tab.id, { internal: true, focus: false })) {
     if (kind === "word") word.focus();
+    else if (kind === "latex") latex.focus();
     else editor.focus();
+    if (project && await workspace.flush(tab)) { await projects.refresh(); drawWorkspace(); }
+    if (preference?.missing) announce("The project template is unavailable. This document uses Modern.", true);
+    return true;
   }
+  return false;
 }
 
 async function finishClosing(id, deleted = false) {
@@ -1166,6 +1423,7 @@ async function finishClosing(id, deleted = false) {
 async function closeDocument(id) {
   const tab = workspace.get(id);
   if (!tab || operationPending()) return;
+  if (latex.building(id)) { announce("Cancel the LaTeX build before closing this tab."); return; }
   if (workspace.dirty(tab)) {
     clearTimeout(tab.timer);
     const decision = await confirmWorkspace({
@@ -1190,7 +1448,8 @@ async function restoreVersion(entry, backup) {
     if (!await backup()) return false;
     activeTab.draft = entry.draft;
     activeTab.markdownState = null;
-    attachDraft(activeTab);
+    if (activeTab.kind === "latex") latex.attach(activeTab, true);
+    else attachDraft(activeTab);
     workspace.mark(activeTab, entry.draft.name);
   } else {
     await createDocument(entry.workspace, { ...entry.draft }, true);
@@ -1223,7 +1482,7 @@ async function libraryAction(row, action) {
         const tab = workspace.get(id);
         if (tab?.draft) { tab.draft.name = next; tab.draft.autoName = false; }
         if (tab && activeTab === tab) {
-          (tab.kind === "word" ? wordName : outputName).value = next;
+          (tab.kind === "latex" ? get("latex-name") : tab.kind === "word" ? wordName : outputName).value = next;
           fixedName = true;
         }
         dialog.close();
@@ -1237,6 +1496,7 @@ async function libraryAction(row, action) {
     return;
   }
   if (action === "delete") {
+    if (latex.building(id)) { announce("Cancel the LaTeX build before deleting this document."); return; }
     await confirmWorkspace({
       title: "Delete " + name + "?",
       text: "The document will be removed from this device and its tab will close. Existing versions may still be available in History.",
@@ -1244,6 +1504,9 @@ async function libraryAction(row, action) {
       async handle() {
         const tab = workspace.get(id);
         await workspace.remove(id);
+        studio.remove(id);
+        await projects.refresh();
+        drawWorkspace();
         tab?.wordState?.view.destroy();
         announce("Document deleted.");
         scheduleSession();
@@ -1260,6 +1523,7 @@ async function libraryAction(row, action) {
         await createDocument(row.kind, { ...structuredClone(workspace.get(id).draft), name: title });
       } else {
         const copy = await workspace.modify(id, "duplicate", title);
+        await projects.refresh();
         await activateDocument(copy.id);
       }
     }
@@ -1350,9 +1614,12 @@ async function openWordDraft(getHTML, details, sequence, isCurrent = () => true,
 }
 
 function handoffSource(draft) {
-  const { markdown, name, images, template, tableStyle } = draft;
-  return JSON.stringify([markdown, name, template, tableStyle, templates.get(template),
-    Object.keys(images).sort().map(key => [key, images[key]])]);
+  const { markdown, name, images, template, tableStyle, paper, orientation, header, footer, pageNumbers, toc } = draft;
+  const data = [markdown, name, template, tableStyle, templates.get(template),
+    Object.keys(images).sort().map(key => [key, images[key]])];
+  const publishing = [paper, orientation, header, footer, pageNumbers, toc];
+  if (publishing.some(value => value !== undefined)) data.push(publishing);
+  return JSON.stringify(data);
 }
 
 async function createWordFromMarkdown({ replace = false } = {}) {
@@ -1383,9 +1650,9 @@ async function createWordFromMarkdown({ replace = false } = {}) {
         tab.kind === "word" && tab.draft?.sourceDocument === markdownTab.id && tab.draft?.source === origin);
       if (existing) { await activateDocument(existing.id, { internal: true }); return; }
     }
-    const { markdown, images, name, template, tableStyle } = snapshot;
+    const { markdown, images, name, template, tableStyle, paper, orientation, header, footer, pageNumbers, toc } = snapshot;
     await openWordDraft(() => request("preview", { markdown, images }),
-      { name, template, tableStyle, source: origin, sourceDocument: markdownTab.id, checkServer: true },
+      { name, template, tableStyle, paper, orientation, header, footer, pageNumbers, toc, source: origin, sourceDocument: markdownTab.id, checkServer: true },
       ++importSequence, isCurrent, replace ? from : null);
   } catch (error) {
     if (initialSequence === importSequence) announce(error.message, true);
@@ -1440,6 +1707,15 @@ async function readFile(file) {
     return;
   }
   const sequence = ++importSequence;
+  if (/\.(?:tex|zip)$/i.test(file.name)) {
+    try {
+      const draft = await latex.importFile(file);
+      if (draft && sequence === importSequence) await createDocument("latex", draft, true);
+    } catch (error) {
+      if (sequence === importSequence) announce(error.message, true);
+    }
+    return;
+  }
   if (/\.docx$/i.test(file.name)) {
     if (fileMode) {
       announce("Open the app from its Windows launcher to import Word files.", true);
@@ -1458,7 +1734,7 @@ async function readFile(file) {
     }, sequence);
   }
   if (!fileExtension.test(file.name)) {
-    announce("Choose a Markdown, text, or .docx Word file.", true);
+    announce("Choose a Markdown, Word, TeX, or LaTeX source ZIP file.", true);
     return;
   }
   if (file.size > limit) {
@@ -1481,7 +1757,7 @@ async function readFile(file) {
 
 function safeFilename(value, extension, stripExtension = true) {
   let base = value.trim();
-  if (stripExtension) base = base.replace(/\.(?:docx|md|markdown|pdf|html?|txt|zip)$/i, "");
+  if (stripExtension) base = base.replace(/\.(?:docx|md|markdown|pdf|html?|txt|tex|zip)$/i, "");
   let filename = Array.from(base
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")).slice(0, 100).join("");
   filename = filename.replace(/[. ]+$/g, "") || "Document";
@@ -1519,7 +1795,7 @@ async function exportDocument(format, extra = {}) {
     const text = editor.state.doc.toString();
     const source = editingWord
       ? richPayload()
-      : { markdown: text, images: matchingImages(text), ...templatePayload(wordTemplate.value),
+      : { markdown: text, images: matchingImages(text), ...templatePayload(wordTemplate.value), ...markdownPublishing,
         tableStyle: markdownTableStyle.value || undefined };
     await ensureWordServer();
     const response = await request("export", { ...source, ...extra, format, title: name });
@@ -1707,13 +1983,24 @@ for (const button of exportButtons) {
     }
     downloadMenu.open = false;
     const root = editingWord ? get("word-paper") : preview;
-    if (editingWord) {
-      get("pdf-paper").value = get("word-paper-size").value;
-      get("pdf-orientation").value = get("word-orientation").value;
-    }
+    const layout = editingWord ? wordLayout() : markdownPublishing;
+    get("pdf-paper").value = layout.paper || "Letter";
+    get("pdf-orientation").value = layout.orientation || "portrait";
     get("wide-table-hint").hidden = !Array.from(root.querySelectorAll("tr")).some((row) => row.cells.length >= 8);
     pdfDialog.showModal();
   });
+}
+for (const button of downloadMenu.querySelectorAll("[data-latex-export]")) {
+  button.onclick = async () => {
+    if (activeWorkspace !== "latex" || button.disabled) return;
+    downloadMenu.open = false;
+    const title = latex.capture().name.replace(/\.tex$/i, "");
+    try {
+      await latex.exportFile(button.dataset.latexExport,
+        (extension, suffix = "") => safeFilename((suffix ? Array.from(title).slice(0, 100 - suffix.length).join("") : title) + suffix, extension));
+    }
+    catch (error) { announce(error.message, true); }
+  };
 }
 const topMenus = [documentMore, downloadMenu, get("new-document-menu")];
 for (const menu of topMenus) {
@@ -1855,6 +2142,7 @@ for (const button of document.querySelectorAll("[data-format]")) {
 }
 
 wordTemplate.addEventListener("change", () => {
+  clearTemplateWarning();
   preview.dataset.template = wordTemplate.value;
   applyTemplateStyles();
   scheduleDraft();
@@ -1875,6 +2163,7 @@ get("workspace-word").addEventListener("click", () => {
   else void openEditorKind("word");
 });
 get("workspace-markdown").addEventListener("click", () => void openEditorKind("markdown"));
+get("workspace-latex").addEventListener("click", () => void openEditorKind("latex"));
 get("workspace-converter").addEventListener("click", () => {
   if (!operationPending()) leaveEditor("converter");
 });
@@ -1889,6 +2178,7 @@ wordTableStyle.addEventListener("change", () => {
   wordChanged();
 });
 richTemplate.addEventListener("change", () => {
+  clearTemplateWarning();
   get("word-paper").dataset.template = richTemplate.value;
   updateWordBranding(wordBrandingDefaults);
   applyTemplateStyles();
@@ -1961,6 +2251,7 @@ get("skip-editor").addEventListener("click", (event) => {
     return;
   }
   if (activeWorkspace === "library") { get("library-search").focus(); return; }
+  if (activeWorkspace === "latex") { latex.focus(); return; }
   if (editingWord) {
     word.focus();
     return;
@@ -1999,13 +2290,17 @@ const openCommands = setupCommands(() => {
   const add = (label, icon, run, hint) => items.push({ label, icon, run, hint, group: "Commands" });
   add("New Markdown document", "code", () => void createDocument("markdown"));
   if (!fileMode) add("New Word document", "page", () => void createDocument("word"));
+  add("New LaTeX document", "latex", () => void createDocument("latex"));
   add("Open file", "folder", () => fileInput.click());
   add("Show document library", "library", () => showLibrary("all"));
+  if (studio.available) add("AI Studio settings", "settings", studio.openSettings);
   if (workspace.order().length > 1) {
     add("Next document tab", "arrow", () => moveTab(1), "Ctrl Tab");
     add("Previous document tab", "arrow", () => moveTab(-1), "Ctrl Shift Tab");
   }
   if (activeTab) {
+    if (studio.enabled()) add("Toggle Assistant", "assistant", () => studio.open(), "Ctrl Shift I");
+    if (activeTab.kind === "latex") add("Compile LaTeX document", "latex", () => void latex.compile(), "Ctrl Enter");
     add("Close current tab", "close", () => void closeDocument(activeTab.id));
     if (canSaveDraft && rememberDrafts()) add("Save current document", "check", async () => {
       const tab = activeTab;
@@ -2015,12 +2310,17 @@ const openCommands = setupCommands(() => {
     if (!downloadMenu.hidden) add("Export current document", "download", () => { downloadMenu.open = true; download.focus(); });
   }
   const documents = [...workspace.rows()].sort((a, b) => b.updatedAt - a.updatedAt);
-  return [...documents.map(row => ({ label: row.name, icon: row.kind === "word" ? "page" : "code",
-    group: "Documents", hint: row.kind === "word" ? "Word" : "Markdown", run: () => void activateDocument(row.id) })), ...items];
+  return [...documents.map(row => ({ label: row.name, icon: row.kind === "word" ? "page" : row.kind === "latex" ? "latex" : "code",
+    group: "Documents", hint: documentKindName(row.kind), run: () => void activateDocument(row.id) })), ...items];
 });
 
 document.addEventListener("keydown", event => {
   if (document.querySelector("dialog[open]")) return;
+  if (!event.defaultPrevented && activeWorkspace === "latex" && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    void latex.compile();
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !event.shiftKey) {
     event.preventDefault();
     openCommands();
@@ -2046,7 +2346,7 @@ rememberInput.addEventListener("change", async () => {
     rememberInput.checked = true;
     const decision = await confirmWorkspace({
       title: "Turn off Remember drafts?",
-      text: "This removes saved documents and history from this device. Open documents stay available until you close them. Templates are kept.",
+      text: "This removes saved documents, projects, presets, and history from this device. Open documents stay available until you close them. Templates saved separately in Settings are kept.",
       apply: "Turn off and remove saved copies",
       async handle() { await Promise.all(workspace.order().map(id => workspace.open(id))); },
     });
@@ -2058,6 +2358,7 @@ rememberInput.addEventListener("change", async () => {
   savePreferences();
   saveState("");
   if (!enabled) {
+    studio.clearChats();
     try { localStorage.setItem(forgetKey, "pending"); } catch { /* Still try clearing IndexedDB. */ }
   }
   pendingPreferences++;
@@ -2083,12 +2384,17 @@ rememberInput.addEventListener("change", async () => {
 window.addEventListener("storage", ({ key }) => {
   if (key !== preferenceKey || !rememberInput.checked || rememberDrafts()) return;
   rememberInput.checked = false;
+  studio.clearChats();
   canSaveDraft = false;
   clearTimeout(sessionTimer);
   void Promise.all([workspace.drain(), recovery.drain()]).then(() => {
     if (rememberDrafts()) return;
     workspace.forget();
     recovery.forget();
+    void projects.refresh().then(() => {
+      if (libraryProject) showLibrary("all", null, true);
+      drawWorkspace();
+    });
   });
   saveState("");
 });
@@ -2114,7 +2420,7 @@ desktopHost?.addEventListener("message", async ({ data }) => {
     shell.inert = previousInert;
     if (previousFocus?.isConnected) previousFocus.focus();
   };
-  const ready = !operationPending() && (rememberInput.checked ? await saveDraft()
+  const ready = !operationPending() && !latex.building() && (rememberInput.checked ? await saveDraft()
     : !workspace.order().some(id => workspace.dirty(workspace.get(id))));
   desktopHost.postMessage({ type: "draft-flushed", ready });
 });
@@ -2156,6 +2462,7 @@ async function initializeWorkspace() {
       await workspace.refresh();
       const { session, legacyWorkspace } = await documentStorage.readSession();
       canSaveDraft = true;
+      await projects.refresh();
       workspaceUI.state("ready");
       const prior = session || {
         open: [workspaceIds.markdown, workspaceIds.word].filter(id => workspace.row(id)),
@@ -2163,7 +2470,8 @@ async function initializeWorkspace() {
       };
       workspace.restore(prior.open);
       for (const id of workspace.order()) workspace.get(id).sessionView = prior.views?.[id];
-      libraryView = ["all", "recent", "favorites"].includes(prior.view) ? prior.view : "all";
+      libraryProject = prior.view === "project" && projects.find(prior.projectId) ? prior.projectId : null;
+      libraryView = libraryProject ? "project" : ["all", "recent", "favorites"].includes(prior.view) ? prior.view : "all";
       librarySort = prior.sort;
       workspaceUI.sort(librarySort);
       if (prior.view === "converter") setWorkspace("converter");

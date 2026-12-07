@@ -1,10 +1,11 @@
-export function setupSplitPane({ grid, divider, preference, onResize, onSave }) {
+export function setupSplitPane({ grid, divider, preference, onResize, onSave,
+  widthProperty = "--markdown-width", leadingName = "Markdown", trailingName = "Preview", minimumWidth = 300 }) {
   let share = Number.isFinite(preference) && preference > 0 && preference < 1 ? preference : 0.5;
   let drag = null;
 
   function limits() {
     const width = grid.clientWidth - divider.offsetWidth;
-    const minimum = Math.min(300, width / 2);
+    const minimum = Math.min(minimumWidth, width / 2);
     return { width, minimum, maximum: width - minimum };
   }
 
@@ -13,11 +14,11 @@ export function setupSplitPane({ grid, divider, preference, onResize, onSave }) 
     const { width, minimum, maximum } = limits();
     const left = Math.max(minimum, Math.min(maximum, width * fraction));
     const percent = value => Math.round(value / width * 100);
-    grid.style.setProperty("--markdown-width", `${left}px`);
+    grid.style.setProperty(widthProperty, left + "px");
     divider.setAttribute("aria-valuemin", String(percent(minimum)));
     divider.setAttribute("aria-valuemax", String(percent(maximum)));
     divider.setAttribute("aria-valuenow", String(percent(left)));
-    divider.setAttribute("aria-valuetext", `Markdown ${percent(left)}%, Preview ${100 - percent(left)}%`);
+    divider.setAttribute("aria-valuetext", leadingName + " " + percent(left) + "%, " + trailingName + " " + (100 - percent(left)) + "%");
     onResize();
     return left;
   }
