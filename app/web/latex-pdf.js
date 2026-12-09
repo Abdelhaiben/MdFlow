@@ -7,11 +7,20 @@ export function setupLatexPDF() {
   const viewport = get("latex-pdf-viewport"), paper = get("latex-pdf-paper");
   const pageInput = get("latex-page"), pageCount = get("latex-page-count"), zoom = get("latex-zoom");
   const status = get("latex-pdf-status"), searchStatus = get("latex-pdf-search-status");
+  const message = get("latex-pdf-message"), retry = get("latex-pdf-retry");
+  const pageControls = get("latex-page-controls"), search = get("latex-pdf-search");
   const previous = get("latex-page-previous"), next = get("latex-page-next"), find = get("latex-pdf-find");
   let documentTask, paint, layer, pdfjs, pdf, bytes, version = 0, rendered = 0, searching = 0, page = 1, mode = "width";
   let match = null;
 
+  function notice(text = "", canRetry = false) {
+    status.textContent = text;
+    retry.hidden = !canRetry;
+    message.hidden = !text;
+  }
+
   function controls() {
+    pageControls.hidden = search.hidden = zoom.hidden = !pdf;
     previous.disabled = !pdf || page <= 1;
     next.disabled = !pdf || page >= pdf.numPages;
     pageInput.disabled = zoom.disabled = find.disabled = !pdf;
@@ -90,12 +99,13 @@ export function setupLatexPDF() {
       if (id !== rendered) return;
       paper.style.setProperty("--total-scale-factor", scale * sheet.userUnit);
       paper.replaceChildren(canvas, text);
+      notice();
       if (resetScroll) viewport.scrollTo(0, 0);
       layer = new pdfjs.TextLayer({ textContentSource: sheet.streamTextContent(), container: text, viewport: view });
       await layer.render();
       if (id === rendered) highlight();
     } catch (error) {
-      if (id === rendered) status.textContent = "This PDF page could not be displayed. Download the PDF to open it.";
+      if (id === rendered) notice("The PDF was built, but this page couldn’t be displayed. You can also export the PDF.", true);
     }
   }
 
@@ -109,7 +119,7 @@ export function setupLatexPDF() {
     documentTask?.destroy().catch(() => {});
     documentTask = pdf = layer = null;
     paper.replaceChildren();
-    status.textContent = data ? "Opening PDF…" : "";
+    notice(data ? "Opening PDF…" : "");
     searchStatus.textContent = "";
     match = null;
     get("latex-pdf-query").value = "";
@@ -125,11 +135,10 @@ export function setupLatexPDF() {
       if (revision !== version) return;
       pdf = result;
       page = Math.min(page, pdf.numPages);
-      status.textContent = "";
       controls();
       await render(true);
     } catch {
-      if (revision === version) status.textContent = "This PDF could not be opened. Download a copy to inspect it.";
+      if (revision === version) notice("The PDF was built, but the preview couldn’t open it. You can also export a copy.", true);
     }
   }
 
@@ -176,6 +185,14 @@ export function setupLatexPDF() {
   next.onclick = () => go(page + 1);
   pageInput.onchange = () => go(Number(pageInput.value));
   zoom.onchange = () => { mode = zoom.value; void render(); };
+  retry.onclick = () => {
+    if (pdf) { notice("Rendering PDF…"); void render(); }
+    else {
+      const data = bytes;
+      bytes = null;
+      void show(data, { page, zoom: mode });
+    }
+  };
   let size;
   new ResizeObserver(() => {
     const nextSize = viewport.clientWidth + ":" + viewport.clientHeight;

@@ -77,6 +77,10 @@ AI Studio is off by default. Enable it in **Settings → AI Studio settings**, t
 
 ![AI Studio change review with the original and proposed paragraph, plus Accept and Reject controls](.github/assets/ai-review.png)
 
+## Integrations
+
+The desktop development build includes optional CLI, MCP, and browser capture connections. Enable integrations under **Settings → Integrations** and choose each client’s access. External writes, compiles and exports require review in MdFlow. The unpacked Web Clipper supports Chrome and Edge. [Setup and permissions](docs/INTEGRATIONS.md)
+
 ## Updates
 
 MdFlow checks for a stable update when it opens. Choose **Update now** to download and apply the update, or **Later** to continue working. The portable edition downloads the new ZIP for you to extract. Use **Settings → Updates** to check manually or adjust that preference.

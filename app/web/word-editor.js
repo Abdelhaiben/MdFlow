@@ -72,6 +72,11 @@ function prepareDocument(html) {
     if (!container.contains(element)) continue;
     preserve(element, false, "Definition list", element.textContent);
   }
+  for (const citation of container.querySelectorAll("span.citation[data-cites]")) {
+    if (container.contains(citation) && /^[\w:./+\-]+(?:\s+[\w:./+\-]+)*$/u.test(citation.dataset.cites)) {
+      preserve(citation, true, "Citation", citation.textContent || citation.dataset.cites);
+    }
+  }
   for (const element of container.querySelectorAll('a[role="doc-noteref"], math')) {
     if (element.matches("math")) {
       preserve(element.closest(".mdword-display-math") || element, true, "Equation",
@@ -491,6 +496,7 @@ export function createWordEditor({ onChange, styleNonce }) {
   const linkError = get("word-link-error");
   let view;
   let preserved;
+  let loadedSource;
   let noteEditor;
   let notePosition = null;
   let selectedImage = null;
@@ -541,7 +547,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     if (!view) return;
     style.value = view.getAttributes("heading").level || "paragraph";
     get("word-image-properties").hidden = !selectedNode("localImage", "localFigure");
-    get("word-table-context").hidden = !view.isActive("table");
+    get("word-table-context").hidden = !get("word-page-view").hidden || !view.isActive("table");
     const cell = view.getAttributes("tableCell").border || view.getAttributes("tableHeader").border;
     get("word-cell-borders").setAttribute("aria-pressed", String(cell !== "none"));
     positionImageHandle();
@@ -842,7 +848,8 @@ export function createWordEditor({ onChange, styleNonce }) {
         if (editor === view) {
           documentWidth = view.view.dom.clientWidth || documentWidth;
           navigation.refresh();
-          onChange();
+          // Undo can restore the loaded document exactly, including its original HTML serialization.
+          onChange(view.state.doc.eq(loadedSource.doc) ? loadedSource.html : null);
         }
       },
       onTransaction: ({ editor }) => { if (editor === view) refreshToolbar(); },
@@ -851,6 +858,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     paper.replaceChildren(host);
     view = nextView;
     preserved = next;
+    loadedSource = { doc: view.state.doc, html };
     previousView?.destroy();
     refreshToolbar();
     navigation.restore();
@@ -892,11 +900,14 @@ export function createWordEditor({ onChange, styleNonce }) {
   return {
     load,
     toHTML,
+    previewContent: () => view ? [view.state.doc.toJSON(), preserved.items] : null,
     aiText: () => view?.getText({ blockSeparator: "\n\n" }) || "",
-    aiSelection() {
+    aiSelection(range) {
       if (!view) return null;
       const { doc, selection } = view.state;
-      const { from, to, $from, $to } = selection;
+      const { from, to } = range || selection;
+      if (from < 0 || to > doc.content.size || from > to) return null;
+      const $from = doc.resolve(from), $to = doc.resolve(to);
       if (from === to) return null;
       let run = null;
       if ($from.sameParent($to) && ["paragraph", "heading"].includes($from.parent.type.name)) {
@@ -917,6 +928,17 @@ export function createWordEditor({ onChange, styleNonce }) {
         view.view.dispatch(closeHistory(view.state.tr));
       } };
     },
+    uniqueTextRange(text) {
+      let found = null, count = 0;
+      view?.state.doc.descendants((node, position) => {
+        if (!node.isText) return;
+        for (let offset = node.text.indexOf(text); offset !== -1; offset = node.text.indexOf(text, offset + 1)) {
+          count++;
+          found = { from: position + offset, to: position + offset + text.length };
+        }
+      });
+      return count === 1 ? found : null;
+    },
     position: () => view ? { anchor: view.state.selection.anchor, head: view.state.selection.head } : null,
     select(anchor, head) {
       if (!view) return;
@@ -926,7 +948,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     suspend() {
       if (!view) return null;
       view.commands.blur();
-      const state = { view, preserved, documentWidth, navigation: navigation.capture(), top: canvas.scrollTop };
+      const state = { view, preserved, loadedSource, documentWidth, navigation: navigation.capture(), top: canvas.scrollTop };
       paper.replaceChildren();
       handle.hidden = true;
       view = null;
@@ -934,7 +956,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     },
     resume(state) {
       view?.destroy();
-      ({ view, preserved, documentWidth } = state);
+      ({ view, preserved, loadedSource, documentWidth } = state);
       paper.replaceChildren(view.options.element);
       navigation.restore(state.navigation);
       refreshToolbar();

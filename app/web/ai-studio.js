@@ -68,6 +68,48 @@ export function setupAIStudio(documents) {
   const profile = () => config.profiles.find(item => item.id === config.active);
   const provider = connection => config.providers.find(item => item.id === connection?.kind);
   const visible = () => !panel.hidden;
+  const layoutKey = "mdflow.assistant-layout";
+  const layoutWidthKey = "mdflow.assistant-width";
+  const panelWidth = ai("width");
+  const resizeHandle = ai("resize-handle");
+  const docking = ai("dock");
+  function setDocked(docked) {
+    panel.dataset.layout = docked ? "docked" : "floating";
+    docking.setAttribute("aria-pressed", String(docked));
+  }
+  function resizePanel() {
+    panel.parentElement.style.setProperty("--ai-width", panelWidth.valueAsNumber + "px");
+  }
+  try {
+    setDocked(localStorage.getItem(layoutKey) !== "floating");
+    const storedWidth = localStorage.getItem(layoutWidthKey);
+    if (storedWidth) panelWidth.value = storedWidth;
+  } catch { setDocked(true); }
+  resizePanel();
+  docking.onclick = () => {
+    moveChrome([panel], () => setDocked(panel.dataset.layout !== "docked"));
+    try { localStorage.setItem(layoutKey, panel.dataset.layout); } catch { /* Keep the session preference. */ }
+  };
+  panelWidth.oninput = resizePanel;
+  panelWidth.onchange = () => {
+    try { localStorage.setItem(layoutWidthKey, panelWidth.value); } catch { /* Keep the session preference. */ }
+  };
+  let resizeStart;
+  resizeHandle.onpointerdown = event => {
+    if (event.button !== 0) return;
+    resizeStart = { x: event.clientX, width: panelWidth.valueAsNumber };
+    resizeHandle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+  resizeHandle.onpointermove = event => {
+    if (!resizeStart || !resizeHandle.hasPointerCapture(event.pointerId)) return;
+    panelWidth.value = resizeStart.width + resizeStart.x - event.clientX;
+    resizePanel();
+  };
+  resizeHandle.onlostpointercapture = () => {
+    resizeStart = null;
+    panelWidth.onchange();
+  };
 
   function chat(id = activeId) {
     if (!sessions.has(id)) {
@@ -102,8 +144,9 @@ export function setupAIStudio(documents) {
   function updateLocation() {
     const connection = profile();
     const remote = provider(connection);
-    ai("location").textContent = connection ? (remote.local ? "Locality unverified" : "Cloud") +
-      " · " + (new URL(connection.base)).host : "Add a connection in AI settings.";
+    ai("location").textContent = connection ? "Workspace on this device · AI " +
+      (remote.local ? "locality unverified" : "cloud provider") + " · " + (new URL(connection.base)).host :
+      "Add a connection in AI settings.";
   }
 
   function openPanel(trigger, selection = null) {
@@ -213,6 +256,7 @@ export function setupAIStudio(documents) {
   }
 
   function render() {
+    ai("stop-global").hidden = !pending;
     if (!visible()) return;
     const { latest, history, notice } = chat();
     const running = pending?.request.owner === activeId;
@@ -223,10 +267,18 @@ export function setupAIStudio(documents) {
       return details;
     }));
     ai("answer").hidden = !latest;
-    ai("copy").disabled = !latest?.text;
+    const question = ai("question");
+    const asked = latest?.request?.question || "";
+    if (question.textContent !== asked) question.textContent = asked;
+    ai("question-turn").hidden = !asked;
+    ai("copy").hidden = !latest?.text;
     ai("answer-label").textContent = running ? "Responding…" : latest?.complete ? "Response" :
       latest?.text ? "Partial response" : "Response status";
     answerText.textContent = latest?.text ?? "";
+    answerText.hidden = !latest?.text;
+    const responseStatus = ai("response-status");
+    responseStatus.textContent = latest?.problem || "";
+    responseStatus.hidden = !latest?.problem;
     ai("usage").textContent = latest?.complete ? usageLabel(latest.usage) : "";
     ai("show-diff").hidden = !latest?.proposal;
     ai("retry").hidden = !latest || running || Boolean(latest.proposal);
@@ -235,7 +287,7 @@ export function setupAIStudio(documents) {
     ai("preview").disabled = Boolean(pending) || !profile()?.model;
     const problem = running ? "Streaming from " + latest.request.connection.name + "…" :
       pending ? "A request is active in another document." :
-      latest?.problem || notice || (!profile()?.model ? "Choose an active model in AI settings." : "");
+      notice || (!profile()?.model ? "Choose an active model in AI settings." : "");
     if (status.textContent !== problem) status.textContent = problem;
   }
 
@@ -339,7 +391,12 @@ export function setupAIStudio(documents) {
       "This sends the messages below to the provider. API charges and retention policies may apply." +
       (request.connection.kind === "openrouter" ? " OpenRouter may send them to " +
         (request.connection.routing || "a downstream provider") + "." : "");
-    ai("payload").textContent = request.messages.map(message => message.role.toUpperCase() + "\n" + message.content).join("\n\n");
+    const messageText = messages => messages.map(message => message.role.toUpperCase() + "\n" + message.content).join("\n\n");
+    ai("payload").textContent = messageText(request.messages.filter(message => message.role !== "system"));
+    const system = request.messages.filter(message => message.role === "system");
+    ai("technical").hidden = !system.length;
+    ai("technical").open = false;
+    ai("system-payload").textContent = messageText(system);
     ai("confirm-scope").checked = false;
     ai("local-confirm").checked = false;
     ai("local-row").hidden = !local;
@@ -378,6 +435,7 @@ export function setupAIStudio(documents) {
           if (activeId === request.owner && visible()) {
             const scroll = ai("scroll");
             const following = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+            answerText.hidden = false;
             answerText.textContent = answer.text;
             if (following) scroll.scrollTop = scroll.scrollHeight;
           }
@@ -406,7 +464,8 @@ export function setupAIStudio(documents) {
           const updated = await api("state", {});
           if (config.enabled && updated.enabled && config.active === updated.active) {
             config = { ...config, reserved: updated.reserved, ledger: updated.ledger };
-            if (ai("settings").open) settings.render();
+            if (document.getElementById("settings-dialog").open && !document.getElementById("preferences-ai").hidden)
+              settings.render();
           }
         } catch { /* The next request still uses server-side limits. */ }
       }
@@ -526,10 +585,13 @@ export function setupAIStudio(documents) {
     catch { target.textContent = "Clipboard access is unavailable. Select and copy the text manually."; }
   }
 
-  const openSettings = () => void settings.open();
+  const openSettings = () => documents.openPreferences("ai");
   const open = trigger => visible() ? closePanel() : openPanel(trigger);
-  ai("settings-entry").hidden = !available;
-  ai("settings-entry").onclick = openSettings;
+  ai("settings").hidden = !available;
+  ai("settings-unavailable").hidden = available;
+  document.getElementById("settings-dialog").addEventListener("preferences-category", event => {
+    if (event.detail === "ai" && available) void settings.load();
+  });
   ai("open-settings").onclick = openSettings;
   ai("close").onclick = () => closePanel();
   toggles.forEach(button => { button.onclick = () => open(button); });
@@ -565,7 +627,7 @@ export function setupAIStudio(documents) {
   ai("copy-proposal").onclick = () => void copy(chat().latest.proposal, ai("review-status"));
   ai("show-diff").onclick = openReview;
   ai("accept").onclick = () => void accept();
-  ai("stop").onclick = stop;
+  ai("stop").onclick = ai("stop-global").onclick = stop;
   ai("retry").onclick = () => void prepare(chat().latest.request).catch(showProblem);
   ai("regenerate").onclick = () => { review.close(); void prepare(chat().latest.request).catch(showProblem); };
   ai("reject").onclick = () => {
@@ -587,7 +649,11 @@ export function setupAIStudio(documents) {
     context.close();
     void run(request, local);
   };
-  context.addEventListener("close", () => { preview = null; ai("payload").textContent = ""; });
+  context.addEventListener("close", () => {
+    preview = null;
+    ai("payload").textContent = ai("system-payload").textContent = "";
+    ai("technical").open = false;
+  });
   composer.onsubmit = event => { event.preventDefault(); void prepare().catch(showProblem); };
   panel.addEventListener("keydown", event => {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closePanel(); }
@@ -621,3 +687,4 @@ export function setupAIStudio(documents) {
       contextSummary();
     } };
 }
+import { moveChrome } from "./workspace-motion.js";

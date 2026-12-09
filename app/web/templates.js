@@ -122,7 +122,9 @@ export function setupTemplates({ request, selectors, saved, fileMode, projectTem
     choices() { return Array.from(selectors[0].options, item => [item.textContent, item.value]); },
     get(id) { return Object.hasOwn(profiles, id) ? profiles[id] : null; },
     apply(element, id) {
-      const profile = this.get(id);
+      this.applyProfile(element, this.get(id));
+    },
+    applyProfile(element, profile) {
       for (const property of [...Object.values(profileStyles), "--doc-title-font", "--doc-title", "--doc-table", "--doc-link",
         "--profile-top", "--profile-right", "--profile-bottom", "--profile-left"]) element.style.removeProperty(property);
       if (!profile) return;

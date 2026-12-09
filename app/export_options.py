@@ -154,15 +154,21 @@ def document_html(fragment, title, template, paper=None, orientation=None, *, pa
     ).encode("utf-8")
 
 
-def pdf_browser():
+def pdf_browsers():
     for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         root = os.environ.get(key)
         if root:
             for browser in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"):
                 candidate = Path(root) / browser
                 if candidate.is_file():
-                    return str(candidate)
-    return shutil.which("chrome") or shutil.which("msedge")
+                    yield str(candidate)
+    for name in ("chrome", "msedge"):
+        if candidate := shutil.which(name):
+            yield candidate
+
+
+def pdf_browser():
+    return next(pdf_browsers(), None)
 
 
 def render_pdf(html, browser):
@@ -173,19 +179,25 @@ def render_pdf(html, browser):
         source = folder / "document.html"
         output = folder / "document.pdf"
         source.write_bytes(html)
-        subprocess.run(
-            [
-                browser, "--headless", "--disable-gpu", "--disable-background-networking",
-                "--disable-extensions", "--no-first-run", "--no-default-browser-check",
-                "--no-pdf-header-footer", f"--user-data-dir={folder / 'profile'}",
-                f"--print-to-pdf={output}", source.as_uri(),
-            ],
-            capture_output=True,
-            check=True,
-            timeout=40,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        pdf = output.read_bytes()
-        if not pdf.startswith(b"%PDF-"):
-            raise PdfUnavailable("The browser couldn’t render this PDF.")
-        return pdf
+        installed = list(dict.fromkeys([browser, *pdf_browsers()]))
+        for attempt, executable in enumerate(installed[:2]):
+            output.unlink(missing_ok=True)
+            try:
+                subprocess.run(
+                    [
+                        executable, "--headless", "--disable-gpu", "--disable-background-networking",
+                        "--disable-extensions", "--no-first-run", "--no-default-browser-check",
+                        "--no-pdf-header-footer", f"--user-data-dir={folder / f'profile-{attempt}'}",
+                        f"--print-to-pdf={output}", source.as_uri(),
+                    ],
+                    capture_output=True,
+                    check=True,
+                    timeout=40 if attempt == 0 else 15,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                pdf = output.read_bytes()
+            except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                continue
+            if pdf.startswith(b"%PDF-"):
+                return pdf
+        raise PdfUnavailable("Chrome or Edge couldn’t render this PDF. Open one of them to check it starts, then try again.")

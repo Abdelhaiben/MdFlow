@@ -54,6 +54,7 @@ def stage_app(destination, portable, stage):
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         copy2(source, target)
+    copy2(ROOT / "app" / "integration_client.py", destination / "integration_client.py")
 
 
 def add_dotnet_notices(publish):

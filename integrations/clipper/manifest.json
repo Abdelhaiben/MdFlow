@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "MdFlow Web Clipper",
+  "version": "1.0.0",
+  "description": "Send selected web content to MdFlow for review.",
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "MdFlow Web Clipper" }
+}

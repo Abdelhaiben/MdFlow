@@ -1,16 +1,19 @@
 """Read and write bounded MdFlow project archives without extracting files."""
 
 import base64
+from binascii import Error as Base64Error
 from hashlib import sha256
 from io import BytesIO
 import json
 import re
 from stat import S_IFMT, S_IFREG
+from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from export_options import decode_raster
-from latex_sources import validate_tree
+from latex_sources import import_source_zip, source_bytes, source_path, validate_tree
 from template_profiles import validate_profile
+from template_studio import analyze_latex, analyze_word
 
 LIMIT = 32 * 1024 * 1024
 TRANSPORT_LIMIT = LIMIT * 4 // 3 + 1024 * 1024
@@ -52,9 +55,111 @@ def identifier(value):
     return isinstance(value, str) and bool(ID.fullmatch(value))
 
 
+def validate_families(families, records):
+    if not isinstance(families, list) or len(families) > len(records):
+        raise ValueError("Invalid archive families.")
+    kinds = {row["id"]: row["kind"] for row in records}
+    family_ids, linked = set(), set()
+    for family in families:
+        if (not isinstance(family, dict) or family.keys() != {"version", "id", "name", "createdAt", "updatedAt", "members", "baselines"}
+                or type(family["version"]) is not int or family["version"] != 1 or not identifier(family["id"])
+                or family["id"] in family_ids or not isinstance(family["name"], str) or len(family["name"]) > 1024
+                or any(type(family[key]) is not int or not 0 <= family[key] <= 8_640_000_000_000_000 for key in ("createdAt", "updatedAt"))
+                or family["updatedAt"] < family["createdAt"] or not isinstance(family["members"], list)
+                or not 1 <= len(family["members"]) <= 3 or not isinstance(family["baselines"], list) or len(family["baselines"]) > 3):
+            raise ValueError("Invalid archive family.")
+        family_ids.add(family["id"])
+        member_ids, member_kinds, pairs = set(), set(), set()
+        for member in family["members"]:
+            if (not isinstance(member, dict) or member.keys() != {"id", "kind", "fingerprint"} or not identifier(member["id"])
+                    or member["id"] not in kinds or kinds[member["id"]] != member["kind"] or member["kind"] in member_kinds
+                    or member["id"] in linked or not isinstance(member["fingerprint"], str) or not HASH.fullmatch(member["fingerprint"])):
+                raise ValueError("Invalid archive family member.")
+            linked.add(member["id"])
+            member_ids.add(member["id"])
+            member_kinds.add(member["kind"])
+        for pair in family["baselines"]:
+            if (not isinstance(pair, dict) or pair.keys() != {"source", "target", "sourceHash", "targetHash", "adapter", "mapping"}
+                    or any(not identifier(pair[key]) or pair[key] not in member_ids for key in ("source", "target"))
+                    or pair["source"] == pair["target"]
+                    or any(not isinstance(pair[key], str) or not HASH.fullmatch(pair[key]) for key in ("sourceHash", "targetHash"))
+                    or any(type(pair[key]) is not int or not 1 <= pair[key] <= 2**53-1 for key in ("adapter", "mapping"))):
+                raise ValueError("Invalid archive family baseline.")
+            key = frozenset((pair["source"], pair["target"]))
+            if key in pairs:
+                raise ValueError("Duplicate archive family baseline.")
+            pairs.add(key)
+
+
+def validate_studio_rows(rows, records, project):
+    if not isinstance(rows, list) or len(rows) > 200:
+        raise ValueError("An archive can include up to 200 Template Studio packages.")
+    referenced = {row["settings"].get("studioTemplate") for row in records if isinstance(row["settings"].get("studioTemplate"), str)}
+    found = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {"template", "filename"}:
+            raise ValueError("Invalid Template Studio archive metadata.")
+        item, name = row["template"], row["filename"]
+        if (not isinstance(item, dict) or type(item.get("version")) is not int or item["version"] != 1
+                or not identifier(item.get("id")) or item["id"] in found
+                or item.get("kind") not in {"latex", "word"} or item.get("mode") not in {"native", "profile"}
+                or not isinstance(name, str) or not 0 < len(name) <= 255 or re.search(r"[/\\:\x00-\x1f]", name)
+                or not re.search(r"\.(?:docx|dotx)$" if item["kind"] == "word" else r"\.(?:tex|zip)$", name, re.I)
+                or not isinstance(item.get("name"), str) or not 0 < len(item["name"].strip()) <= 100
+                or not isinstance(item.get("sourceFingerprint"), str) or not HASH.fullmatch(item["sourceFingerprint"])
+                or any(type(item.get(key)) is not int or not 0 <= item[key] <= 8_640_000_000_000_000 for key in ("createdAt", "updatedAt"))
+                or item["createdAt"] > item["updatedAt"] or item.get("projectId") not in {None, project["id"]}
+                or item["id"] not in referenced and (item.get("projectId") != project["id"] or item.get("listed") is False)):
+            raise ValueError("An archive contains invalid or unrelated Template Studio packages.")
+        found.add(item["id"])
+    if not referenced <= found:
+        raise ValueError("A referenced Template Studio package is missing.")
+
+
+def studio_path(digest):
+    return "templates/" + digest
+
+
+def verify_studio_resource(row, data, *, derive_tree=True):
+    item = row["template"]
+    if not data or sha256(data).hexdigest() != item["sourceFingerprint"]:
+        raise ValueError("A template package failed its checksum.")
+    if item["kind"] == "word":
+        checked = analyze_word(data)
+        profile = validate_profile(item.get("profile"))
+        tree = None
+    else:
+        filename = row["filename"]
+        if len(data) > 24 * 1024 * 1024:
+            raise ValueError("A LaTeX template exceeds its package size limit.")
+        if filename.lower().endswith(".zip"):
+            tree = import_source_zip(data)
+        else:
+            path = source_path(filename)
+            file_id = uuid4().hex
+            tree = {"version": 1, "imported": True, "main": file_id, "files": [
+                {"id": file_id, "path": str(path), "data": source_bytes(path, data)}]}
+        checked = analyze_latex(tree)
+        supplied = item.get("profile", {})
+        if not isinstance(supplied, dict):
+            raise ValueError("Invalid LaTeX design profile.")
+        profile = {**checked["profile"], **{key: value for key, value in supplied.items()
+                    if key in {"top", "right", "bottom", "left"} and type(value) in {int, float} and .1 <= value <= 4}}
+    safe = {key: item[key] for key in ("version", "id", "name", "kind", "mode", "sourceFingerprint", "createdAt", "updatedAt")}
+    safe.update(projectId=item.get("projectId"), listed=item.get("listed") is not False, default=item.get("default") is True,
+                diagnostics=checked["diagnostics"], design=checked["design"], capabilities=checked["capabilities"], profile=profile)
+    if not safe["capabilities"][safe["mode"]]:
+        safe["mode"] = "profile" if safe["capabilities"]["profile"] else "native"
+    row["template"] = safe
+    if derive_tree and tree:
+        row["tree"] = tree
+
+
 def validate_manifest(value):
-    if (not isinstance(value, dict) or value.keys() != {"version", "project", "documents", "presets", "templates", "assets"}
-            or type(value["version"]) is not int or value["version"] not in (1, 2)):
+    fields = {"version", "project", "documents", "presets", "templates", "assets"}
+    if (not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] not in (1, 2, 3)
+            or (value.keys() - {"studioTemplates"} if value["version"] == 3 else value.keys()) !=
+            (fields | {"families"} if value["version"] == 3 else fields)):
         raise ValueError("This MdFlow archive format or version is unsupported.")
     project, records, presets, templates, assets = (value[key] for key in ("project", "documents", "presets", "templates", "assets"))
     if (not isinstance(project, dict) or project.keys() != {"id", "name", "defaultPreset"}
@@ -78,7 +183,7 @@ def validate_manifest(value):
         template_used.add(name)
 
     doc_ids = set()
-    supported = ("markdown", "word", "latex") if value["version"] == 2 else ("markdown", "word")
+    supported = ("markdown", "word", "latex") if value["version"] >= 2 else ("markdown", "word")
     has_latex = False
     for row in records:
         if (not isinstance(row, dict) or not identifier(row.get("id")) or row["id"] in doc_ids
@@ -112,6 +217,9 @@ def validate_manifest(value):
 
     if value["version"] == 2 and not has_latex:
         raise ValueError("This MdFlow archive version requires a LaTeX document.")
+    if value["version"] == 3:
+        validate_families(value["families"], records)
+        validate_studio_rows(value.get("studioTemplates", []), records, project)
     preset_ids = set()
     for preset in presets:
         if (not isinstance(preset, dict) or not identifier(preset.get("id")) or preset["id"] in preset_ids
@@ -157,16 +265,42 @@ def pack_project(payload):
             files[digest] = (data, mime)
             profile["logoAsset"] = digest
         templates[key] = profile
+    native = {}
+    studio = []
+    if "studioTemplates" in payload:
+        if not isinstance(payload["studioTemplates"], list) or len(payload["studioTemplates"]) > 200:
+            raise ValueError("Invalid Template Studio packages.")
+        for item in payload["studioTemplates"]:
+            if not isinstance(item, dict) or set(item) != {"template", "filename", "original"} or not isinstance(item["original"], str):
+                raise ValueError("Invalid Template Studio package.")
+            studio.append({key: item[key] for key in ("template", "filename")})
     manifest = {**payload, "templates": templates, "assets": {digest: mime for digest, (_, mime) in files.items()}}
+    if "studioTemplates" in payload:
+        manifest["studioTemplates"] = studio
     validate_manifest(manifest)
+    total = 0
+    for row, item in zip(studio, payload.get("studioTemplates", [])):
+        try:
+            blob = base64.b64decode(item["original"], validate=True)
+        except Base64Error as error:
+            raise ValueError("Invalid original template package.") from error
+        key = row["template"]["sourceFingerprint"]
+        if key not in native:
+            total += len(blob)
+        if total > LIMIT:
+            raise ValueError("The template packages exceed the archive size limit.")
+        verify_studio_resource(row, blob, derive_tree=False)
+        native[key] = blob
     body = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(body) + sum(len(data) for data, _ in files.values()) > LIMIT:
+    if len(body) + total + sum(len(data) for data, _ in files.values()) > LIMIT:
         raise ValueError("A project archive can contain up to 32 MB of expanded data.")
     target = BytesIO()
     with ZipFile(target, "w", ZIP_DEFLATED, compresslevel=3) as archive:
         archive.writestr(MANIFEST, body)
         for digest, (data, _) in sorted(files.items()):
             archive.writestr(asset_path(digest), data, compress_type=ZIP_STORED)
+        for digest, blob in sorted(native.items()):
+            archive.writestr(studio_path(digest), blob, compress_type=ZIP_STORED)
     if target.tell() > LIMIT:
         raise ValueError("The project archive exceeds the 32 MB file limit.")
     return target.getvalue()
@@ -179,24 +313,27 @@ def unpack_project(data):
         entries = archive.infolist()
         names = set()
         expanded = 0
-        if len(entries) > 513:
+        if len(entries) > 713:
             raise ValueError("The archive has too many entries.")
         for entry in entries:
             name = entry.orig_filename
             if (name in names or name != entry.filename
-                    or name != MANIFEST and not re.fullmatch(r"assets/[0-9a-f]{64}", name)
+                    or name != MANIFEST and not re.fullmatch(r"(?:assets|templates)/[0-9a-f]{64}", name)
                     or S_IFMT(entry.external_attr >> 16) not in (0, S_IFREG)
                     or entry.flag_bits & 1 or entry.compress_type not in (ZIP_DEFLATED, ZIP_STORED)):
                 raise ValueError("The archive contains an unsafe or unexpected entry.")
             names.add(name)
             expanded += entry.file_size
-            if expanded > LIMIT or name != MANIFEST and entry.file_size > 16 * 1024 * 1024:
+            if (expanded > LIMIT or name.startswith("assets/") and entry.file_size > 16 * 1024 * 1024
+                    or name.startswith("templates/") and entry.file_size > 24 * 1024 * 1024):
                 raise ValueError("The archive exceeds its expanded size limit.")
         if MANIFEST not in names:
             raise ValueError("The archive has no manifest.")
         manifest = read_json(archive.read(MANIFEST))
         validate_manifest(manifest)
-        if names != {MANIFEST, *(asset_path(digest) for digest in manifest["assets"])}:
+        studio = manifest.get("studioTemplates", [])
+        if names != {MANIFEST, *(asset_path(digest) for digest in manifest["assets"]),
+                     *(studio_path(row["template"]["sourceFingerprint"]) for row in studio)}:
             raise ValueError("The archive does not match its manifest.")
         assets = {}
         for digest, mime in manifest["assets"].items():
@@ -210,4 +347,12 @@ def unpack_project(data):
             logo = profile.pop("logoAsset", None)
             manifest["templates"][key] = validate_profile({**profile, "logo": assets[logo] if logo else ""})
         manifest["assets"] = {digest: assets[digest] for row in manifest["documents"] for digest in row["assetIds"]}
+        output_budget = 0
+        for row in studio:
+            blob = archive.read(studio_path(row["template"]["sourceFingerprint"]))
+            verify_studio_resource(row, blob)
+            row["original"] = base64.b64encode(blob).decode("ascii")
+            output_budget += len(row["original"]) + len(json.dumps(row.get("tree", {}), ensure_ascii=False).encode("utf-8"))
+            if output_budget > 64 * 1024 * 1024:
+                raise ValueError("The decoded project template sources exceed their import limit.")
         return manifest

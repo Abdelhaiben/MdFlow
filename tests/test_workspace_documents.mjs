@@ -3,6 +3,19 @@ import { test } from "node:test";
 import { createWorkspaceDocuments, selectDocuments } from "../app/web/workspace-documents.js";
 import { normalizeSession } from "../app/web/document-storage.js";
 import { chooseMarkdownView, effectiveMarkdownView, restoreMarkdownView } from "../app/web/markdown-view.js";
+import { defaultWordPageSource, wordPreviewFingerprint } from "../app/web/word-original.js";
+
+test("Word Page View selects Original only when the imported content and layout match", async () => {
+  const content = [{ type: "paragraph", text: "Original draft" }];
+  const layout = { paper: "A4", orientation: "portrait", name: "Draft" };
+  const original = { baseline: await wordPreviewFingerprint(content, layout) };
+  assert.equal(await defaultWordPageSource(original, () => wordPreviewFingerprint(content, { ...layout, name: "Renamed" })), "original");
+  assert.equal(await defaultWordPageSource(original, () => wordPreviewFingerprint(content, { ...layout, paper: "Letter" })), "draft");
+  assert.equal(await defaultWordPageSource(original, () => wordPreviewFingerprint([{ type: "paragraph", text: "Edited" }], layout)), "draft");
+  assert.equal(await defaultWordPageSource(original, () => wordPreviewFingerprint(content, layout)), "original");
+  assert.equal(await defaultWordPageSource({ baseline: null }, () => { throw new Error("No baseline to compare."); }), "draft");
+  assert.equal(await defaultWordPageSource(null, () => { throw new Error("No original."); }), "draft");
+});
 
 test("library views sort and search metadata without reading content", () => {
   const rows = [

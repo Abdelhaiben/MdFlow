@@ -8,12 +8,19 @@ internal static partial class Program
     private const string InstanceName = @"Local\MarkdownToWord.AbdelhaiBenmoussa";
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
-        using var instance = new Mutex(true, InstanceName, out bool firstInstance);
+        if (args.Length != 0)
+        {
+            IntegrationBroker.RunClipperAsync(args[0]).GetAwaiter().GetResult();
+            return;
+        }
+        var isolated = IntegrationBroker.Profile != IntegrationBroker.DefaultProfile;
+        using var instance = new Mutex(true, isolated ? InstanceName + "." + IntegrationBroker.ProfileId(IntegrationBroker.Profile) : InstanceName,
+            out bool firstInstance);
         if (!firstInstance)
         {
-            FocusExistingWindow();
+            if (!isolated) FocusExistingWindow();
             return;
         }
 

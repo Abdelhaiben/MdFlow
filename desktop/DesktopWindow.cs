@@ -11,82 +11,112 @@ namespace MarkdownToWord.Desktop;
 
 internal sealed class DesktopWindow : Form
 {
-    private const int Port = 18766;
+    private static readonly int Port = IntegrationBroker.Profile != IntegrationBroker.DefaultProfile &&
+        int.TryParse(Environment.GetEnvironmentVariable("MDFLOW_DESKTOP_PORT"), out int port) && port is >= 1024 and <= 65535
+        ? port : 18766;
     private static readonly Uri AppAddress = new($"http://127.0.0.1:{Port}/");
     // Keep the original profile path so upgrades retain drafts and templates.
-    private static readonly string DataFolder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Markdown to Word", "WebView2");
+    private static readonly string DataFolder = IntegrationBroker.Profile;
 
-    private readonly Label status = new()
-    {
-        Dock = DockStyle.Fill,
-        TextAlign = ContentAlignment.MiddleCenter,
-        Text = $"Starting {Program.Title}…",
-        Padding = new Padding(24),
-    };
     private readonly WebView2 editor = new() { Dock = DockStyle.Fill, Visible = false };
+    private readonly StartupView startup = new();
+    private readonly WindowAppearance appearance;
     private readonly CancellationTokenSource closing = new();
     private Process? backend;
+    private TaskCompletionSource<bool>? workspaceReady;
+    private bool startupComplete;
     private TaskCompletionSource<bool>? draftFlushed;
     private TaskCompletionSource<bool>? updateDraftReady;
     private bool updating;
     private bool installing;
     private bool closePending;
     private bool readyToClose;
+    private readonly IntegrationBroker integrations;
 
     internal DesktopWindow()
     {
+        integrations = new IntegrationBroker(DataFolder, message =>
+            editor.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(message)),
+            () => !closing.IsCancellationRequested && !updating && !closePending && editor.CoreWebView2?.Source == AppAddress.AbsoluteUri);
         Text = Program.Title;
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        appearance = new WindowAppearance(this, startup, editor, DataFolder);
         StartPosition = FormStartPosition.CenterScreen;
         var screen = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1260, 850);
         Size = new Size(Math.Min(1260, screen.Width), Math.Min(850, screen.Height));
         MinimumSize = new Size(580, 450);
         Controls.Add(editor);
-        Controls.Add(status);
+        Controls.Add(startup);
+        startup.ShowStage("Starting the local service…");
         Shown += StartEditor;
+        startup.Retry.Click += StartEditor;
+        startup.Exit.Click += (_, _) => Close();
         FormClosing += CloseEditor;
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        base.WndProc(ref message);
+        if (message.Msg is 0x0015 or 0x001a or 0x031a) appearance?.Refresh();
     }
 
     private async void StartEditor(object? sender, EventArgs e)
     {
         try
         {
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: DataFolder)
-                .WaitAsync(closing.Token);
-            await editor.EnsureCoreWebView2Async(environment).WaitAsync(closing.Token);
-            var webView = editor.CoreWebView2;
-            webView.Settings.AreDevToolsEnabled = false;
-            webView.Settings.IsStatusBarEnabled = false;
-            webView.NavigationStarting += Navigate;
-            webView.NewWindowRequested += OpenNewWindow;
-            webView.WebMessageReceived += ReceiveMessage;
-            webView.NavigationCompleted += (_, result) =>
-            {
-                if (closing.IsCancellationRequested || !IsAppAddress(webView.Source)) return;
-                status.Visible = !result.IsSuccess;
-                editor.Visible = result.IsSuccess;
-                if (result.IsSuccess) editor.Focus();
-                else status.Text = $"The workspace could not load. Close and reopen {Program.Title}.";
-            };
-
-            await StartBackendAsync(closing.Token);
+            startup.ShowStage("Starting the local service…");
+            var service = StartBackendAsync(closing.Token);
+            var browser = InitializeBrowserAsync(closing.Token);
+            await Task.WhenAll(service, browser);
+            startup.ShowStage("Opening your workspace…");
+            var webView = await browser;
+            workspaceReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
             webView.Navigate(AppAddress.AbsoluteUri);
+            await workspaceReady.Task.WaitAsync(TimeSpan.FromSeconds(35), closing.Token);
+            startupComplete = true;
+            editor.Visible = true;
+            startup.Visible = false;
+            editor.Focus();
         }
         catch (OperationCanceledException) when (closing.IsCancellationRequested)
         {
         }
         catch (WebView2RuntimeNotFoundException)
         {
-            status.Text = $"Microsoft Edge WebView2 is missing. Run the {Program.Title} setup again.";
+            await StopBackendAsync();
+            if (!closing.IsCancellationRequested)
+                startup.ShowFailure("Microsoft Edge WebView2 is missing. Run MdFlow Setup to install it, then try again.");
         }
         catch (Exception error)
         {
             if (closing.IsCancellationRequested) return;
             await StopBackendAsync();
             if (!closing.IsCancellationRequested)
-                status.Text = $"{Program.Title} could not start.\n\n{error.Message}";
+                startup.ShowFailure(error is TimeoutException
+                    ? "The workspace took too long to respond. Try again or exit MdFlow."
+                    : error.Message);
         }
+        finally { workspaceReady = null; }
+    }
+
+    private async Task<CoreWebView2> InitializeBrowserAsync(CancellationToken cancellation)
+    {
+        if (editor.CoreWebView2 is { } existing) return existing;
+        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: DataFolder)
+            .WaitAsync(TimeSpan.FromSeconds(25), cancellation);
+        await editor.EnsureCoreWebView2Async(environment).WaitAsync(TimeSpan.FromSeconds(25), cancellation);
+        var webView = editor.CoreWebView2 ?? throw new InvalidOperationException("The workspace renderer did not initialize.");
+        webView.Settings.AreDevToolsEnabled = false;
+        webView.Settings.IsStatusBarEnabled = false;
+        webView.NavigationStarting += Navigate;
+        webView.NewWindowRequested += OpenNewWindow;
+        webView.WebMessageReceived += ReceiveMessage;
+        webView.NavigationCompleted += (_, result) =>
+        {
+            if (!result.IsSuccess) workspaceReady?.TrySetException(
+                new InvalidOperationException("The local workspace could not load (" + result.WebErrorStatus + ")."));
+        };
+        return webView;
     }
 
     private async Task StartBackendAsync(CancellationToken cancellation)
@@ -103,6 +133,8 @@ internal sealed class DesktopWindow : Form
         };
         foreach (string argument in new[] { "-B", "-u", "app.py", "--desktop", "--port", Port.ToString() })
             start.ArgumentList.Add(argument);
+        if (DataFolder != IntegrationBroker.DefaultProfile)
+            start.Environment["MDFLOW_AI_PROFILE"] = Path.Combine(DataFolder, "AI");
 
         var process = Process.Start(start) ?? throw new InvalidOperationException("The conversion server could not start.");
         backend = process;
@@ -112,7 +144,9 @@ internal sealed class DesktopWindow : Form
         if (ready != $"{Program.Title} is ready at {AppAddress.GetLeftPart(UriPartial.Authority)}")
         {
             string details = (await errors.WaitAsync(TimeSpan.FromSeconds(2), cancellation)).Trim();
-            throw new InvalidOperationException(details.Length == 0 ? "The conversion server did not report readiness." : details);
+            if (details.StartsWith($"Port {Port} is unavailable.", StringComparison.Ordinal))
+                throw new InvalidOperationException("The local service address is in use. Close the app using it, then try again.");
+            throw new InvalidOperationException(details.Length == 0 ? "The local service did not respond. Try again or exit MdFlow." : details);
         }
     }
 
@@ -123,7 +157,11 @@ internal sealed class DesktopWindow : Form
 
     private void Navigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (IsAppAddress(e.Uri) || e.Uri == "about:blank") return;
+        if (IsAppAddress(e.Uri) || e.Uri == "about:blank")
+        {
+            integrations.Dispose();
+            return;
+        }
         e.Cancel = true;
         if (e.IsUserInitiated) OpenExternal(e.Uri);
     }
@@ -158,6 +196,29 @@ internal sealed class DesktopWindow : Form
             var root = message.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)
                 || type.ValueKind != JsonValueKind.String) return;
+            if (e.Source == AppAddress.AbsoluteUri)
+            {
+                switch (type.GetString())
+                {
+                    case "workspace-ready":
+                        workspaceReady?.TrySetResult(true);
+                        break;
+                    case "workspace-restoring" when workspaceReady is not null:
+                        startup.ShowStage("Restoring saved documents…");
+                        break;
+                    case "workspace-startup-failed":
+                        workspaceReady?.TrySetException(new InvalidOperationException("Your workspace could not open. Try again or exit MdFlow."));
+                        break;
+                    case "workspace-appearance" when root.TryGetProperty("theme", out var theme) &&
+                        theme.ValueKind == JsonValueKind.String && root.TryGetProperty("solid", out var solid) &&
+                        solid.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                        appearance.Set(theme.GetString(), solid.GetBoolean());
+                        break;
+                }
+            }
+            if (e.Source == AppAddress.AbsoluteUri && type.GetString() is { } integrationType &&
+                integrationType.StartsWith("integration-", StringComparison.Ordinal))
+                integrations.Handle(integrationType, root, action => BeginInvoke(action));
             if (type.GetString() == "draft-flushed" && root.TryGetProperty("ready", out var flushed))
                 draftFlushed?.TrySetResult(flushed.ValueKind == JsonValueKind.True);
             if (type.GetString() == "update-now" && root.TryGetProperty("version", out var value)
@@ -197,6 +258,9 @@ internal sealed class DesktopWindow : Form
     {
         if (updating || closePending || closing.IsCancellationRequested) return;
         updating = true;
+        integrations.Dispose();
+        if (editor.CoreWebView2?.Source == AppAddress.AbsoluteUri)
+            editor.CoreWebView2.PostWebMessageAsJson("""{"type":"integration-host","enabled":false}""");
         DirectoryInfo? stage = null;
         Process? downloader = null;
         Process? helper = null;
@@ -309,13 +373,15 @@ internal sealed class DesktopWindow : Form
         e.Cancel = true;
         if (closePending) return;
         closePending = true;
+        integrations.Dispose();
 
-        if (!installing && editor.CoreWebView2 is { } webView && IsAppAddress(webView.Source))
+        if (!installing && startupComplete && editor.CoreWebView2 is { } webView && IsAppAddress(webView.Source))
         {
             var ready = false;
             draftFlushed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
+                webView.PostWebMessageAsJson("""{"type":"integration-host","enabled":false}""");
                 webView.PostWebMessageAsJson("""{"type":"flush-before-close"}""");
                 ready = await draftFlushed.Task.WaitAsync(TimeSpan.FromSeconds(7));
             }

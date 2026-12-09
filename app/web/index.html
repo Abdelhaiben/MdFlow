@@ -10,6 +10,7 @@
   <meta name="description" content="Edit, preview, and turn Markdown into a Word document on your computer.">
   <title>MdFlow</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="appearance.js"></script>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="document.css">
   <script src="editor.bundle.js" nonce="__EDITOR_STYLE_NONCE__" defer></script>
@@ -46,6 +47,7 @@
     <symbol id="i-library" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="2"/><path d="M6 4h12m-9 8h6m-6 4h6"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01m7 0h.01m7 0h.01" stroke-width="3"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
@@ -68,17 +70,12 @@
           <button class="button icon-button button-quiet" id="project-add" type="button" aria-label="New project" title="New project"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
         </div>
         <nav class="workspace-nav" id="project-list" aria-label="Projects"></nav>
-        <p id="project-privacy" class="settings-help">Enable Remember draft in Settings to use projects.</p>
+        <p id="project-privacy" class="settings-help">Projects need local draft storage. <button class="text-action" type="button" id="project-storage-settings">Set up local storage</button></p>
+        <button type="button" class="button button-quiet" id="project-manage" title="Manage projects" aria-label="Manage projects"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Manage projects</span></button>
         <button type="button" class="button button-quiet project-import" id="project-import" title="Import project"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Import project</span></button>
         <input type="file" id="project-archive-file" accept=".mdflow,application/zip" hidden>
       </section>
-      <nav class="workspace-nav editor-shortcuts" aria-label="Editors and tools">
-        <button type="button" class="button button-quiet" id="workspace-markdown" title="Markdown" aria-controls="markdown-workspace" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg><span>Markdown</span></button>
-        <button type="button" class="button button-quiet" id="workspace-word" title="Word editor" aria-controls="word-workspace" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-page"></use></svg><span>Word editor</span></button>
-        <button type="button" class="button button-quiet" id="workspace-latex" title="LaTeX Studio" aria-controls="latex-workspace" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-latex"/></svg><span>LaTeX Studio</span></button>
-      </nav>
       <div class="rail-tools" role="group" aria-label="Application tools">
-        <button type="button" class="button button-quiet" id="presets-manage" title="Publishing presets" aria-label="Publishing presets" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Presets</span></button>
         <button type="button" class="button button-quiet" id="workspace-converter" title="Converter" aria-controls="converter-workspace" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-swap"></use></svg><span>Converter</span></button>
       <button type="button" class="button button-quiet sidebar-settings" id="settings" aria-haspopup="dialog" aria-label="Settings" title="Settings">
         <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>Settings</span>
@@ -88,7 +85,7 @@
 
     <header class="workspace-header" aria-label="Workspace">
     <div class="topbar" aria-label="Command bar">
-      <button class="button icon-button rail-toggle" type="button" id="rail-toggle" aria-label="Navigation" aria-expanded="false" aria-controls="workspace-rail"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+      <button class="button icon-button rail-toggle" type="button" id="rail-toggle" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded="true" aria-controls="workspace-rail"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
       <div class="command-context">
         <div class="command-location" data-command-context="library">
           <span class="breadcrumb">Workspace</span><svg class="icon breadcrumb-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
@@ -121,6 +118,16 @@
         <h2 class="command-title" id="converter-title" data-command-context="converter" hidden>File Converter</h2>
       </div>
       <div class="top-actions" role="group" aria-label="Document actions">
+        <button class="button button-outline" type="button" id="ai-stop-global" hidden>Stop Assistant</button>
+        <button class="button button-outline" type="button" id="exit-focus" hidden><svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg> Exit focus</button>
+        <details id="view-menu" class="download-menu">
+          <summary class="button button-quiet icon-button" aria-label="Workspace layout" title="Workspace layout"><svg class="icon" aria-hidden="true"><use href="#i-split"/></svg></summary>
+          <div class="download-options layout-options">
+            <label><input type="checkbox" id="layout-sidebar"> Collapse sidebar</label>
+            <label><input type="checkbox" id="layout-toolbar"> Compact toolbar</label>
+            <button type="button" id="enter-focus">Enter focus mode <kbd>Ctrl Shift F11</kbd></button>
+          </div>
+        </details>
         <button class="button button-outline" type="button" id="commands-open" aria-label="Search commands" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
         <button type="button" class="button button-outline" id="open-file" aria-label="Open file" title="Open file">
           <svg class="icon"><use href="#i-folder"></use></svg><span>Open file</span>
@@ -128,7 +135,13 @@
         <details class="download-menu" id="document-more">
           <summary class="button button-quiet" aria-label="More document actions" title="More document actions">More <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
           <div class="download-options document-actions" role="group" aria-label="More document actions">
+            <div class="draft-actions" data-draft-actions="library">
+              <button type="button" id="workspace-markdown" data-open-editor="markdown">Open Markdown editor</button>
+              <button type="button" id="workspace-word" data-open-editor="word">Open Word editor</button>
+              <button type="button" id="workspace-latex" data-open-editor="latex">Open LaTeX Studio</button>
+            </div>
             <button type="button" id="history-open" aria-haspopup="dialog">History</button>
+            <button type="button" id="template-studio-open" aria-haspopup="dialog">Template Studio</button>
             <div class="draft-actions" data-draft-actions="markdown">
               <select class="sample-select" id="load-sample" aria-label="Load sample"><option value="">Load sample</option></select>
               <button type="button" id="clean-markdown" aria-haspopup="dialog">Review AI cleanup</button>
@@ -138,8 +151,8 @@
             </div>
             <div class="draft-actions" data-draft-actions="word" hidden>
               <button type="button" id="new-word">New Word draft</button>
-              <button type="button" id="sync-word">Sync to Markdown</button>
-              <button type="button" id="replace-word">Replace from Markdown</button>
+              <button type="button" id="sync-word">Open in Markdown</button>
+              <button type="button" id="replace-word">Update from linked Markdown</button>
             </div>
             <div class="draft-actions" data-draft-actions="latex" hidden>
               <button type="button" id="latex-checkpoint">Save recovery version</button>
@@ -147,14 +160,7 @@
             </div>
           </div>
         </details>
-        <details class="download-menu" id="new-document-menu">
-          <summary class="button button-primary" aria-label="New document"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New document</span></summary>
-          <div class="download-options" role="group" aria-label="Document type">
-            <button type="button" data-new-kind="markdown">Markdown document</button>
-            <button type="button" data-new-kind="word">Word document</button>
-            <button type="button" data-new-kind="latex">LaTeX document</button>
-          </div>
-        </details>
+        <button type="button" class="button button-primary" id="new-document-menu" aria-haspopup="dialog" aria-label="New document" title="New document"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New document</span></button>
         <details id="download-menu" class="download-menu">
           <summary class="button button-primary" id="download">
             <svg class="icon"><use href="#i-download"></use></svg><span>Export</span><svg class="icon chevron"><use href="#i-chevron"></use></svg>
@@ -182,6 +188,9 @@
     <div class="document-tabstrip" id="document-tabstrip" hidden>
       <div class="document-tabs" id="document-tabs" role="tablist" aria-label="Open documents"></div>
       <button class="button icon-button" type="button" id="new-tab" aria-label="New document" title="New document"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button class="button button-quiet" type="button" id="bridge-switcher" aria-label="Document family" aria-haspopup="dialog" hidden>
+        <span id="bridge-current"></span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+      </button>
     </div>
     </header>
 
@@ -221,15 +230,24 @@
               <div class="download-options" role="group" aria-label="Project actions">
                 <button type="button" id="project-settings" aria-haspopup="dialog">Project settings</button>
                 <button type="button" id="project-export" aria-haspopup="dialog">Export project</button>
-                <button type="button" id="project-delete" aria-haspopup="dialog">Delete project</button>
+                <button type="button" class="danger-action" id="project-delete" aria-haspopup="dialog">Remove project…</button>
               </div>
             </details>
           </div>
           <label class="library-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="library-search" aria-label="Search document titles" placeholder="Search titles" autocomplete="off"></label>
+          <button type="button" class="button button-outline" id="library-select" aria-pressed="false" hidden>Select</button>
           <label class="library-sort"><span>Sort by</span><select id="library-sort"><option value="edited">Last edited</option><option value="name">Name</option><option value="created">Date created</option></select></label>
         </div>
       </div>
       <p class="work-notice" id="project-template-warning" role="status" hidden>The default preset’s template is unavailable. New documents use Modern.</p>
+      <div class="library-batch" id="library-batch" role="group" aria-label="Selected documents" hidden>
+        <strong id="library-selected-count" role="status"></strong>
+        <button type="button" class="button button-quiet" id="library-select-all">Select all</button>
+        <button type="button" class="button button-quiet" id="library-clear">Clear selection</button>
+        <button type="button" class="button button-outline" id="library-move-selected">Move to project</button>
+        <button type="button" class="button button-outline danger-action" id="library-delete-selected">Delete selected</button>
+      </div>
+      <p class="settings-help library-selection-notice" id="library-selection-notice" role="status"></p>
       <div id="library-state" class="library-state" role="status">Loading documents…</div>
       <div class="library-columns" id="library-columns" hidden>
         <div class="library-files">
@@ -303,11 +321,11 @@
           <button type="button" id="preview-tab" aria-controls="preview-pane" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-reader"/></svg>Preview</button>
         </div>
         <div class="pane-actions preview-actions" role="group" aria-label="Preview and document tools">
-          <button type="button" class="button button-quiet" id="outline-toggle" aria-controls="outline" aria-expanded="false" title="Outline">
+          <button type="button" class="button button-quiet" id="outline-toggle" aria-label="Outline" aria-controls="outline" aria-expanded="false" title="Outline">
             <svg class="icon"><use href="#i-outline"></use></svg><span>Outline</span>
           </button>
-          <button type="button" class="button button-outline switch-editor" id="switch-word" aria-label="Open in Word editor" title="Open in Word editor" disabled>
-            <svg class="icon"><use href="#i-page"></use></svg><span>Word editor</span>
+          <button type="button" class="button button-outline switch-editor" id="switch-word" aria-label="Convert to Word" title="Convert to Word" disabled>
+            <svg class="icon"><use href="#i-page"></use></svg><span>Convert to Word</span>
           </button>
           <details class="word-layout-options" id="preview-settings">
             <summary class="button button-outline preview-template-button" aria-label="Preview settings" title="Preview settings">
@@ -373,9 +391,10 @@
             <button class="button button-quiet" type="button" id="latex-engine-open">Tectonic</button>
           </div>
           <div class="latex-toolbar-group" role="group" aria-label="LaTeX view">
-            <button class="button button-quiet" type="button" data-latex-view="edit" aria-pressed="false">Edit</button>
+            <button class="button button-quiet" type="button" data-latex-view="visual" aria-pressed="false">Visual</button>
+            <button class="button button-quiet" type="button" data-latex-view="edit" aria-pressed="false">Source</button>
             <button class="button button-quiet" type="button" data-latex-view="split" aria-pressed="true">Split</button>
-            <button class="button button-quiet" type="button" data-latex-view="preview" aria-pressed="false">Preview</button>
+            <button class="button button-quiet" type="button" data-latex-view="preview" aria-pressed="false">PDF Preview</button>
           </div>
         </div>
         <div class="latex-grid">
@@ -412,6 +431,7 @@
             </div>
             <nav id="latex-outline" class="latex-outline" aria-label="LaTeX outline" hidden></nav>
             <div id="latex-editor" class="editor-mount"></div>
+            <div id="latex-visual" class="latex-visual" aria-label="Visual LaTeX editor" tabindex="-1" hidden></div>
             <div id="latex-figure" class="latex-empty" hidden></div>
             <div class="latex-position" id="latex-position" aria-label="Source position"></div>
           </section>
@@ -419,22 +439,30 @@
           <section class="latex-preview-pane" aria-label="PDF preview" id="latex-preview-pane">
             <div class="latex-pane-header">
               <h2>PDF preview</h2>
-              <div class="latex-page-controls">
+              <div class="latex-page-controls" id="latex-page-controls" hidden>
                 <button class="button icon-button button-quiet" type="button" id="latex-page-previous" aria-label="Previous PDF page" title="Previous page">‹</button>
                 <input id="latex-page" type="number" min="1" aria-label="PDF page">
                 <span id="latex-page-count"></span>
                 <button class="button icon-button button-quiet" type="button" id="latex-page-next" aria-label="Next PDF page" title="Next page">›</button>
               </div>
-              <select id="latex-zoom" aria-label="PDF zoom"><option value="width">Fit width</option><option value="page">Fit page</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
+              <select id="latex-zoom" aria-label="PDF zoom" hidden><option value="width">Fit width</option><option value="page">Fit page</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
             </div>
             <div id="latex-pdf-viewport" class="latex-pdf-viewport" tabindex="0" aria-label="PDF page">
+              <div id="latex-pdf-message" class="latex-pdf-message" hidden>
+                <p id="latex-pdf-status" role="status"></p>
+                <button type="button" class="button button-outline" id="latex-pdf-retry" hidden>Retry rendering</button>
+              </div>
               <div id="latex-pdf-paper"></div>
               <div id="latex-pdf-empty" class="latex-empty">
                 <svg class="icon" aria-hidden="true"><use href="#i-page"/></svg>
                 <strong id="latex-empty-title">PDF preview</strong>
                 <p id="latex-empty-detail">Compile the main document to read its PDF here.</p>
+                <div class="empty-actions">
+                  <button type="button" class="button button-primary" id="latex-empty-action" hidden></button>
+                  <button type="button" class="button button-outline" id="latex-empty-locate" hidden>Locate installed compiler</button>
+                  <button type="button" class="button button-quiet" id="latex-empty-edit" hidden>Continue editing</button>
+                </div>
               </div>
-              <p id="latex-pdf-status" role="status"></p>
             </div>
             <form id="latex-pdf-search" class="latex-pdf-search" role="search" aria-label="Search PDF" hidden>
               <input id="latex-pdf-query" type="search" aria-label="Find text in PDF" placeholder="Find in PDF" maxlength="160">
@@ -563,7 +591,39 @@
           <label>Cell shade <input id="word-cell-shade" type="color" value="#edf3fc"></label><button type="button" id="word-cell-clear" class="button button-quiet">Clear shade</button><button type="button" id="word-cell-borders" class="button button-quiet" aria-pressed="true">Cell borders</button>
         </div>
         <p class="word-import-note" id="word-import-note" hidden>The editor imports editable content with tracked changes accepted, including supported PNG and JPEG images. Keep the original for page layout, comments, and revision history.</p>
-        <div id="word-page-view" class="word-page-view" hidden><p id="word-page-status" class="status" role="status"></p><div id="word-pages" aria-label="PDF page preview"></div></div>
+        <div id="word-page-view" class="word-page-view" tabindex="-1" hidden>
+          <div id="word-page-controls" class="word-page-controls" hidden>
+            <div id="word-page-sources" class="word-view-toggle" role="group" aria-label="Page View source" hidden>
+              <button id="word-page-original" type="button" class="button button-quiet" aria-pressed="false">Original</button>
+              <button id="word-page-draft" type="button" class="button button-quiet" aria-pressed="false">Draft</button>
+            </div>
+            <button id="word-page-attach" type="button" class="button button-outline" hidden>Attach original DOCX</button>
+            <button id="word-page-edit" type="button" class="button button-outline" hidden>Edit text</button>
+            <button id="word-page-undo" type="button" class="button button-quiet" hidden>Undo text edit</button>
+            <input id="word-page-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+          </div>
+          <p id="word-page-status" class="status" role="status"></p>
+          <div class="empty-actions">
+            <button id="word-page-return" type="button" class="button button-outline" hidden>Return to Edit</button>
+            <button id="word-page-retry" type="button" class="button button-outline" hidden>Retry Page View</button>
+          </div>
+          <div id="word-pages" aria-label="PDF page preview"></div>
+        </div>
+        <dialog id="word-page-editor" class="settings-dialog" aria-labelledby="word-page-editor-title">
+          <form id="word-page-editor-form" class="drawer-content">
+            <h2 id="word-page-editor-title">Edit Word page text</h2>
+            <label for="word-page-find">Text on the page</label>
+            <input id="word-page-find" type="text" maxlength="4000" autocomplete="off" required aria-describedby="word-page-edit-hint word-page-edit-error">
+            <p id="word-page-edit-hint">Select text on the page before opening this form, or enter the exact words here.</p>
+            <label for="word-page-replacement">Replacement</label>
+            <input id="word-page-replacement" type="text" maxlength="4000" autocomplete="off" aria-describedby="word-page-edit-error">
+            <p id="word-page-edit-error" class="status" role="status"></p>
+            <div class="work-actions">
+              <button id="word-page-edit-cancel" type="button" class="button button-quiet">Cancel</button>
+              <button id="word-page-edit-apply" type="submit" class="button button-primary">Apply text edit</button>
+            </div>
+          </form>
+        </dialog>
         <div class="word-edit-layout" id="word-edit-layout">
           <aside id="word-navigation" class="word-navigation" aria-label="Word navigation" hidden>
             <div class="word-nav-head"><h3>Find and replace</h3><button type="button" id="word-navigation-close" class="button icon-button" aria-label="Close Word navigation"><svg class="icon"><use href="#i-close"></use></svg></button></div>
@@ -627,14 +687,17 @@
     </section>
 
   <aside id="ai-panel" class="ai-panel" aria-labelledby="ai-title" hidden>
+    <div id="ai-resize-handle" aria-hidden="true"></div>
     <header class="ai-header">
       <div class="ai-heading"><svg class="icon" aria-hidden="true"><use href="#i-assistant"/></svg><h2 id="ai-title">Assistant</h2></div>
       <div class="ai-actions">
+        <button class="button button-quiet" id="ai-dock" type="button" aria-pressed="true">Dock</button>
         <button class="button icon-button" id="ai-open-settings" type="button" aria-label="AI settings" title="AI settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></button>
         <button class="button icon-button" id="ai-close" type="button" aria-label="Close Assistant" title="Close Assistant"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
       <label class="ai-model"><span>Active model</span><select id="ai-active" aria-label="Active model"></select></label>
       <p class="ai-location" id="ai-location"></p>
+      <label class="ai-width-control">Panel width <input type="range" id="ai-width" min="300" max="460" step="10" value="340"></label>
     </header>
     <section class="ai-scroll" id="ai-scroll" aria-label="Conversation" tabindex="0">
       <div class="ai-empty" id="ai-empty">
@@ -646,8 +709,10 @@
       </div>
       <div class="ai-turns" id="ai-turns"></div>
       <section class="ai-answer" id="ai-answer" aria-label="Latest response" hidden>
-        <h3 id="ai-answer-label">Response</h3>
+        <div class="ai-question" id="ai-question-turn" hidden><strong>You</strong><p id="ai-question"></p></div>
+        <div class="ai-reply-heading"><svg class="icon" aria-hidden="true"><use href="#i-assistant"/></svg><h3 id="ai-answer-label">Response</h3></div>
         <pre id="ai-answer-text"></pre>
+        <p class="ai-response-status" id="ai-response-status" role="status" hidden></p>
         <p class="ai-meta" id="ai-usage"></p>
         <div class="ai-actions">
           <button class="button button-outline" id="ai-copy" type="button">Copy</button>
@@ -684,13 +749,34 @@
 
     <footer class="work-footer">
       <p id="status" class="status" role="status"></p>
+      <button id="integrations-notice" type="button" class="button button-quiet" aria-haspopup="dialog" hidden></button>
       <div class="footer-meta">
         <span class="draft-save-status" id="draft-save-status" role="status"></span>
         <span class="privacy"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>Runs on your device</span>
-        <span class="author-credit">Built by <a href="https://www.linkedin.com/in/abdelhai-benmoussa/" target="_blank" rel="noopener noreferrer" aria-label="Abdelhai Benmoussa on LinkedIn" title="Open LinkedIn in a new tab">Abdelhai Benmoussa<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a></span>
       </div>
     </footer>
   </div>
+
+  <dialog id="create-document-dialog" class="settings-dialog create-document-dialog" aria-labelledby="create-document-title">
+    <header class="settings-header"><h2 id="create-document-title">New document</h2><button class="button icon-button" type="button" data-close="create-document-dialog" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <div class="settings-body format-choices">
+      <button type="button" class="format-choice" data-new-kind="markdown"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span><strong>Markdown</strong><small>Write in plain text with a live preview.</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+      <button type="button" class="format-choice" data-new-kind="word"><svg class="icon" aria-hidden="true"><use href="#i-page"/></svg><span><strong>Word</strong><small>Format text and tables in a page editor.</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+      <button type="button" class="format-choice" data-new-kind="latex"><svg class="icon" aria-hidden="true"><use href="#i-latex"/></svg><span><strong>LaTeX</strong><small>Write papers with equations and references.</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    </div>
+    <footer class="settings-actions"><button type="button" class="button button-outline" id="create-open-file">Open an existing file</button></footer>
+  </dialog>
+
+  <dialog id="manage-projects-dialog" class="settings-dialog" aria-labelledby="manage-projects-title">
+    <header class="settings-header"><h2 id="manage-projects-title">Manage projects</h2><button class="button icon-button" type="button" data-close="manage-projects-dialog" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <div class="settings-body project-manager">
+      <p class="settings-help">Removing a project keeps its documents in the library as unassigned.</p>
+      <div class="empty-actions"><button class="button button-quiet" type="button" id="manage-projects-all">Select all</button><button class="button button-quiet" type="button" id="manage-projects-clear">Clear selection</button></div>
+      <ul class="project-manager-list" id="manage-projects-list"></ul>
+      <p id="manage-projects-status" role="status"></p>
+    </div>
+    <div class="settings-actions"><button type="button" class="button button-outline danger-action" id="manage-projects-remove" disabled>Remove selected projects</button></div>
+  </dialog>
 
   <dialog id="latex-create-dialog" class="settings-dialog" aria-labelledby="latex-create-title">
     <form id="latex-create-form" method="dialog">
@@ -735,41 +821,13 @@
     </form>
   </dialog>
 
-  <dialog id="latex-convert-dialog" class="settings-dialog review-dialog" aria-labelledby="latex-convert-title">
-    <form method="dialog">
-      <div class="settings-header"><h2 id="latex-convert-title">Review LaTeX conversion</h2></div>
-      <div class="drawer-content">
-        <p class="settings-help" id="latex-convert-detail"></p>
-        <pre class="draft-preview" tabindex="0" id="latex-convert-source" aria-label="Generated LaTeX source"></pre>
-        <div class="work-actions">
-          <button type="button" class="button button-quiet" data-close="latex-convert-dialog">Cancel</button>
-          <button class="button button-primary" value="create">Create LaTeX document</button>
-        </div>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="latex-engine-dialog" class="settings-dialog" aria-labelledby="latex-engine-title">
-    <div class="settings-header"><h2 id="latex-engine-title">Tectonic compiler</h2></div>
-    <div class="settings-body latex-dialog-fields">
-      <p class="settings-help">Tectonic is optional. You can edit, save, and export LaTeX source without a compiler. PDF builds use locally cached TeX resources by default.</p>
-      <label>Executable path <input id="latex-engine-path" type="text" autocomplete="off" spellcheck="false" placeholder="Detect on PATH"></label>
-      <div class="latex-toolbar-group">
-        <button type="button" class="button button-outline" id="latex-engine-browse" hidden>Browse</button>
-        <button type="button" class="button button-outline" id="latex-engine-test">Test engine</button>
-      </div>
-      <p class="status" id="latex-engine-status" role="status"></p>
-      <p class="settings-help"><a href="https://tectonic-typesetting.github.io/book/latest/installation/" target="_blank" rel="noopener noreferrer">Official Tectonic installation guide</a></p>
-    </div>
-    <div class="settings-actions"><button class="button button-primary" type="button" data-close="latex-engine-dialog">Done</button></div>
-  </dialog>
-
   <dialog id="project-dialog" class="settings-dialog" aria-labelledby="project-dialog-title">
     <div class="settings-header"><h2 id="project-dialog-title"></h2></div>
     <form class="settings-content project-dialog-form" id="project-form">
       <label class="setting" id="project-name-field"><span>Project name</span><input id="project-name" type="text" maxlength="100"></label>
       <label class="setting" id="project-default-field"><span>Default publishing preset</span><select id="project-default"></select></label>
       <label class="setting" id="project-choice-field"><span>Destination</span><select id="project-choice"></select></label>
+      <details class="confirmation-items" id="project-move-list" hidden><summary>Review documents to move</summary><ul></ul></details>
       <p class="status" id="project-dialog-error" role="status" data-error></p>
       <div class="work-actions">
         <button type="button" class="button button-quiet" id="project-dialog-cancel">Cancel</button>
@@ -812,6 +870,9 @@
     <div class="settings-header"><h2 id="workspace-confirm-title"></h2></div>
     <form class="drawer-content" method="dialog">
       <p id="workspace-confirm-text"></p>
+      <details id="workspace-confirm-items" class="confirmation-items" open hidden>
+        <summary>Review selected items</summary><ul></ul>
+      </details>
       <p class="status" role="status" id="workspace-confirm-status" data-error hidden></p>
       <div class="work-actions">
         <button type="submit" class="button button-quiet" value="cancel" autofocus>Cancel</button>
@@ -830,6 +891,7 @@
   </dialog>
   <dialog id="command-palette" class="settings-dialog command-palette" aria-label="Search documents and commands">
     <div class="command-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="command-query" aria-label="Search documents and commands" placeholder="Search documents and commands…" autocomplete="off" autofocus><kbd>Esc</kbd></div>
+    <span class="visually-hidden" id="command-selection" role="status"></span>
     <div id="command-results" class="command-results"></div>
     <div class="command-help"><span><kbd>↑</kbd> <kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span><button type="button" class="button button-quiet" id="commands-close">Close</button></div>
   </dialog>
@@ -841,6 +903,155 @@
   <dialog id="review-dialog" class="settings-dialog review-dialog" aria-labelledby="review-title">
     <div class="settings-header"><h2 id="review-title">Review changes</h2><button type="button" class="button icon-button" id="review-close" aria-label="Close review">×</button></div>
     <div class="drawer-content"><p id="review-status" class="status" role="status"></p><pre id="review-diff" class="draft-preview" tabindex="0" aria-label="Changes"></pre><button type="button" class="button button-primary" id="review-apply">Apply changes</button></div>
+  </dialog>
+  <dialog id="bridge-panel" class="settings-dialog bridge-dialog" aria-labelledby="bridge-title">
+    <div class="settings-header"><h2 id="bridge-title">Document family</h2><button type="button" class="button icon-button" id="bridge-close" aria-label="Close document family">×</button></div>
+    <div class="settings-content bridge-content">
+      <p id="bridge-name" class="bridge-name"></p>
+      <p id="bridge-persistence" class="settings-help" hidden>Turn on Remember draft to link saved versions. You can still convert to a session copy.</p>
+      <div id="bridge-formats" class="bridge-formats" role="group" aria-label="Open in">
+        <button type="button" class="button button-outline" data-kind="markdown"><span>Markdown</span><small></small></button>
+        <button type="button" class="button button-outline" data-kind="word"><span>Word</span><small></small></button>
+        <button type="button" class="button button-outline" data-kind="latex"><span>LaTeX</span><small></small></button>
+      </div>
+      <div id="bridge-linked-actions" class="bridge-actions" hidden>
+        <label>Linked version <select id="bridge-target"></select></label>
+        <button type="button" class="button button-outline" id="bridge-compare">Compare</button>
+        <button type="button" class="button button-primary" id="bridge-update">Update from current</button>
+      </div>
+      <div class="bridge-actions">
+        <button type="button" class="button button-quiet" id="bridge-legacy">Find earlier Word conversion</button>
+        <button type="button" class="button button-quiet" id="bridge-detach" hidden>Detach current version</button>
+      </div>
+      <div id="bridge-legacy-note" role="status"></div>
+      <div id="bridge-detach-confirm" hidden>
+        <p>Keep this document as a separate version?</p>
+        <button type="button" class="button button-outline" id="bridge-detach-cancel">Cancel</button>
+        <button type="button" class="button button-primary" id="bridge-detach-do">Detach</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="bridge-review" class="settings-dialog bridge-dialog bridge-review" aria-labelledby="bridge-review-title">
+    <div class="settings-header"><h2 id="bridge-review-title"></h2><button type="button" class="button icon-button" id="bridge-review-close" aria-label="Close conversion review">×</button></div>
+    <div class="settings-content bridge-content">
+      <p id="bridge-status" role="status"></p>
+      <div id="bridge-result" hidden>
+        <ul id="bridge-findings" class="bridge-findings"></ul>
+        <details id="bridge-delta" hidden><summary>Changed content</summary><pre id="bridge-diff" class="bridge-diff"></pre></details>
+        <details id="bridge-existing" hidden><summary>Current version</summary><div id="bridge-existing-preview" class="bridge-preview"></div></details>
+        <details open><summary>Proposed version</summary><div id="bridge-preview" class="bridge-preview"></div></details>
+      </div>
+    </div>
+    <div class="bridge-actions bridge-footer">
+      <button type="button" class="button button-quiet" id="bridge-manual" hidden>Open target to merge</button>
+      <button type="button" class="button button-quiet" id="bridge-reverse" hidden>Review reverse direction</button>
+      <button type="button" class="button button-outline" id="bridge-copy" hidden>Save separate copy</button>
+      <button type="button" class="button button-primary" id="bridge-accept-baseline" hidden>Mark both as reviewed</button>
+      <button type="button" class="button button-primary" id="bridge-approve" hidden>Create linked version</button>
+    </div>
+  </dialog>
+  <dialog id="studio-template-dialog" class="settings-dialog studio-template-dialog" aria-labelledby="studio-template-title">
+    <div class="settings-header"><h2 id="studio-template-title">Template Studio</h2><button type="button" class="button icon-button" id="studio-template-close" aria-label="Close Template Studio">×</button></div>
+    <div class="settings-content studio-template-content">
+      <aside class="studio-template-sidebar">
+        <div id="studio-template-drop" class="studio-template-drop">
+          <strong>Drop a template</strong>
+          <span>Word .docx or .dotx · LaTeX .tex or .zip</span>
+          <button class="button button-outline" type="button" id="studio-template-browse" data-template-action>Browse files</button>
+          <input type="file" id="studio-template-file" accept=".docx,.dotx,.tex,.zip" hidden>
+        </div>
+        <label class="setting">Saved templates <select id="studio-template-category"><option value="">All formats</option><option value="word">Word</option><option value="latex">LaTeX</option></select></label>
+        <div id="studio-template-library" class="studio-template-library"></div>
+      </aside>
+      <div class="studio-template-work">
+        <p id="studio-template-status" class="status" role="status"></p>
+        <div id="studio-template-review" hidden>
+          <p class="settings-help" id="studio-template-format"></p>
+          <div class="studio-template-fields">
+            <label class="setting">Name <input id="studio-template-name" maxlength="100"></label>
+            <label class="setting">Storage <select id="studio-template-scope"><option value="personal">Personal</option><option value="project">Current project</option></select></label>
+            <label class="setting">Apply as <select id="studio-template-mode"></select></label>
+          </div>
+          <div class="bridge-actions" id="studio-template-word-copy-actions" hidden>
+            <button class="button button-primary" type="button" id="studio-template-word-copy" data-template-action>Download unchanged Word copy</button>
+            <span class="settings-help">Edit a copy in Word to retain its full layout.</span>
+          </div>
+          <div class="studio-template-inspect">
+            <div>
+              <div class="studio-template-preview-heading">
+                <h3 id="studio-template-preview-title">Design preview</h3>
+                <button class="button button-quiet" type="button" id="studio-template-preview-toggle" hidden>Show design sample</button>
+              </div>
+              <p id="studio-template-layout-status" class="settings-help" role="status" hidden></p>
+              <div class="studio-template-word-page" id="studio-template-word-page" hidden>
+                <canvas id="studio-template-word-canvas" role="img"></canvas>
+              </div>
+              <div class="bridge-actions studio-template-page-controls" id="studio-template-word-pages" aria-label="Word preview pages" hidden>
+                <button class="button button-outline" type="button" id="studio-template-word-previous">Previous page</button>
+                <button class="button button-outline" type="button" id="studio-template-word-next">Next page</button>
+              </div>
+              <article class="studio-template-paper" id="studio-template-preview" aria-label="Representative design preview">
+                <header id="studio-template-preview-header"></header>
+                <div class="studio-template-title">Field notes</div>
+                <div class="studio-template-subtitle">A study in form and detail</div>
+                <h4>1. Observations</h4><h5>1.1 Method</h5>
+                <p>The sample follows the body type, spacing, and page settings detected in the template.</p>
+                <table><thead><tr><th scope="col">Measure</th><th scope="col">Value</th></tr></thead><tbody><tr><td>Baseline</td><td>12</td></tr><tr><td>Follow-up</td><td>16</td></tr></tbody></table>
+                <p class="studio-template-equation" aria-label="E equals m c squared"><i>E</i> = <i>mc</i><sup>2</sup></p>
+                <figure><div class="studio-template-figure" role="img" aria-label="Sample figure with three vertical bars"><i></i><i></i><i></i></div><figcaption>Figure 1. Sample measurements.</figcaption></figure>
+                <footer><span id="studio-template-preview-footer"></span><span id="studio-template-preview-number"></span></footer>
+              </article>
+            </div>
+            <div class="studio-template-findings">
+              <h3>Extracted settings</h3>
+              <dl id="studio-template-extracted"></dl>
+              <ul id="studio-template-diagnostics" class="bridge-findings"></ul>
+            </div>
+          </div>
+          <details id="studio-template-settings">
+            <summary>Customize design profile</summary>
+            <div class="studio-template-fields">
+              <label class="setting">Body font <input id="studio-template-field-body" maxlength="60"></label>
+              <label class="setting">Heading font <input id="studio-template-field-heading" maxlength="60"></label>
+              <label class="setting">Body size (pt) <input id="studio-template-field-bodySize" type="number" min="8" max="24" step=".5"></label>
+              <label class="setting">Heading size (pt) <input id="studio-template-field-headingSize" type="number" min="12" max="48" step=".5"></label>
+              <label class="setting">Line spacing <input id="studio-template-field-spacing" type="number" min="1" max="2.5" step=".01"></label>
+              <label class="setting">Accent <input id="studio-template-field-accent" type="color"></label>
+              <label class="setting">Top margin (in) <input id="studio-template-field-top" type="number" min=".25" max="2" step=".01"></label>
+              <label class="setting">Right margin (in) <input id="studio-template-field-right" type="number" min=".25" max="2" step=".01"></label>
+              <label class="setting">Bottom margin (in) <input id="studio-template-field-bottom" type="number" min=".25" max="2" step=".01"></label>
+              <label class="setting">Left margin (in) <input id="studio-template-field-left" type="number" min=".25" max="2" step=".01"></label>
+            </div>
+          </details>
+          <div class="bridge-actions">
+            <button class="button button-primary" type="button" id="studio-template-apply" data-template-action>Apply to current</button>
+            <button class="button button-outline" type="button" id="studio-template-new" data-template-action>Use for new document</button>
+            <button class="button button-outline" type="button" id="studio-template-save" data-template-action>Save template</button>
+          </div>
+          <div class="bridge-actions">
+            <button class="button button-quiet" type="button" id="studio-template-duplicate" data-template-action>Duplicate</button>
+            <button class="button button-quiet" type="button" id="studio-template-default" data-template-action>Set as default</button>
+            <button class="button button-quiet" type="button" id="studio-template-delete" data-template-action>Delete</button>
+          </div>
+          <div id="studio-template-delete-confirm" hidden>
+            <p>Remove this template from the library? Documents using it keep their design.</p>
+            <div class="bridge-actions"><button class="button button-outline" id="studio-template-delete-cancel" type="button">Cancel</button><button class="button button-primary" id="studio-template-delete-do" type="button" data-template-action>Delete template</button></div>
+          </div>
+          <section id="studio-template-proposal" class="studio-template-proposal" aria-labelledby="studio-template-proposal-title" hidden>
+            <h3 id="studio-template-proposal-title">Review application</h3>
+            <p id="studio-template-apply-copy"></p>
+            <label id="studio-template-example-field"><input type="checkbox" id="studio-template-keep-example"> Keep example content</label>
+            <label class="setting" id="studio-template-body-field" hidden>New LaTeX body <textarea id="studio-template-new-body" rows="4" spellcheck="false"></textarea></label>
+            <label id="studio-template-cover-field"><input type="checkbox" id="studio-template-replace-cover"> Use the template cover</label>
+            <details id="studio-template-apply-source" hidden><summary>Proposed LaTeX source</summary><pre class="bridge-diff" id="studio-template-apply-source-text"></pre></details>
+            <div class="bridge-actions">
+              <button class="button button-outline" type="button" id="studio-template-cancel">Cancel</button>
+              <button class="button button-primary" type="button" id="studio-template-confirm" data-template-action>Apply template</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
   </dialog>
   <dialog id="template-dialog" class="settings-dialog" aria-labelledby="template-title">
     <div class="settings-header"><h2 id="template-title">Template customizer</h2><button type="button" id="template-close" class="button icon-button" aria-label="Close templates">×</button></div>
@@ -947,33 +1158,7 @@
     </form>
   </dialog>
 
-  <dialog id="ai-settings" class="settings-dialog ai-dialog" aria-labelledby="ai-settings-title">
-    <header class="settings-header"><h2 id="ai-settings-title">AI Studio settings</h2><button class="button icon-button" type="button" data-ai-close aria-label="Close AI settings"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
-    <div class="settings-content ai-settings-content">
-      <label class="setting setting-check"><span>Enable AI Studio</span><input type="checkbox" id="ai-enable"></label>
-      <section aria-labelledby="ai-connections-heading">
-        <div class="ai-between"><h3 id="ai-connections-heading">Connections</h3><button class="button button-outline" id="ai-add" type="button">Add connection</button></div>
-        <div id="ai-connections"></div>
-      </section>
-      <section aria-labelledby="ai-prompts-heading">
-        <div class="ai-between"><h3 id="ai-prompts-heading">Prompt library</h3><button class="button button-outline" id="ai-add-prompt" type="button">New prompt</button></div>
-        <div id="ai-prompts"></div>
-      </section>
-      <section aria-labelledby="ai-privacy-heading">
-        <h3 id="ai-privacy-heading">Privacy and usage</h3>
-        <p class="ai-meta">Cloud providers receive the approved payload and may retain it. Provider API billing is separate from chat subscriptions. Exact costs are unknown.</p>
-        <form id="ai-limits" class="ai-limits">
-          <label>Input estimate limit <input id="ai-input-limit" type="number" min="256" max="16000" required></label>
-          <label>Max output per request <input id="ai-output-limit" type="number" min="64" max="4096" required></label>
-          <label>Session estimate budget <input id="ai-budget" type="number" min="1024" max="200000" required></label>
-          <label class="ai-check"><input id="ai-track" type="checkbox"> Keep a local usage ledger</label>
-          <p class="ai-meta" id="ai-ledger"></p>
-          <div class="ai-actions"><button class="button button-outline" type="submit">Save limits</button><button class="button button-quiet" id="ai-clear-usage" type="button">Clear usage</button><button class="button button-quiet" id="ai-purge" type="button">Clear all chats</button></div>
-        </form>
-      </section>
-      <p class="ai-message" id="ai-settings-status" role="status"></p>
-    </div>
-  </dialog>
+
 
   <dialog id="ai-connection" class="settings-dialog ai-dialog" aria-labelledby="ai-connection-title">
     <header class="settings-header"><h2 id="ai-connection-title">Add connection</h2><button class="button icon-button" type="button" data-ai-close aria-label="Close connection form"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
@@ -1022,6 +1207,7 @@
       <p id="ai-review-budget" class="ai-meta"></p>
       <p id="ai-review-disclosure" class="ai-meta"></p>
       <pre id="ai-payload" class="ai-payload" tabindex="0" aria-label="Exact message content"></pre>
+      <details id="ai-technical"><summary>System instructions</summary><pre id="ai-system-payload" class="ai-payload" tabindex="0" aria-label="Exact system messages"></pre></details>
       <label class="ai-check" id="ai-confirm-scope-row"><input type="checkbox" id="ai-confirm-scope"> I approve the context and destination shown above</label>
       <label class="ai-check" id="ai-local-row" hidden><input type="checkbox" id="ai-local-confirm"> I understand that a loopback address does not verify offline inference</label>
       <div class="ai-actions"><button class="button button-primary" id="ai-send" type="button" disabled>Send request</button><button class="button button-quiet" type="button" data-ai-close>Go back</button></div>
@@ -1044,12 +1230,30 @@
     </div>
   </dialog>
 
-  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
-    <div class="settings-header">
-      <h2 id="settings-title">Settings</h2>
-      <button class="button icon-button" type="button" id="close-settings" aria-label="Close settings"><svg class="icon"><use href="#i-close"></use></svg></button>
-    </div>
-    <div class="settings-content">
+  <dialog id="settings-dialog" class="settings-dialog preferences-dialog" aria-labelledby="settings-title">
+    <header class="settings-header"><h2 id="settings-title">Settings</h2><button class="button icon-button" type="button" id="close-settings" aria-label="Close settings"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <div class="preferences-layout">
+      <nav class="preferences-nav" aria-label="Settings categories">
+        <button class="button button-quiet" type="button" data-preference="general">General</button>
+        <button class="button button-quiet" type="button" data-preference="editor">Editor</button>
+        <button class="button button-quiet" type="button" data-preference="publishing">Publishing</button>
+        <button class="button button-quiet" type="button" data-preference="latex">LaTeX</button>
+        <button class="button button-quiet" type="button" data-preference="ai">AI Studio</button>
+        <button class="button button-quiet" type="button" data-preference="integrations">Integrations</button>
+        <button class="button button-quiet" type="button" data-preference="about">Updates and About</button>
+      </nav>
+      <label class="preferences-category">Category <select id="preferences-category">
+        <option value="general">General</option>
+        <option value="editor">Editor</option>
+        <option value="publishing">Publishing</option>
+        <option value="latex">LaTeX</option>
+        <option value="ai">AI Studio</option>
+        <option value="integrations">Integrations</option>
+        <option value="about">Updates and About</option>
+      </select></label>
+      <div class="preferences-scroll">
+        <section class="preferences-section" id="preferences-general" aria-labelledby="preferences-general-title">
+          <h3 id="preferences-general-title" tabindex="-1">General</h3>
       <div class="setting"><label for="app-theme">Appearance</label>
         <select id="app-theme">
           <option value="system" selected>Match system</option>
@@ -1058,6 +1262,11 @@
         </select>
       </div>
       <label class="setting setting-check" for="solid-surfaces"><span>Use solid surfaces</span><input type="checkbox" id="solid-surfaces"></label>
+      <label class="setting setting-check setting-draft" for="remember-draft"><span>Remember draft on this device</span><input type="checkbox" id="remember-draft" aria-describedby="draft-detail"></label>
+      <p id="draft-detail" class="settings-help">Saves your documents, open tabs, and recovery history on this device.</p>
+        </section>
+        <section class="preferences-section" id="preferences-editor" aria-labelledby="preferences-editor-title" hidden>
+          <h3 id="preferences-editor-title" tabindex="-1">Editor</h3>
       <div class="setting"><label for="editor-font">Editor font</label>
         <select id="editor-font">
           <option value="consolas">Consolas</option>
@@ -1080,11 +1289,111 @@
       </div>
       <label class="setting setting-check" for="editor-wrap"><span>Wrap lines</span><input type="checkbox" id="editor-wrap" checked></label>
       <label class="setting setting-check" for="editor-lines"><span>Show line numbers</span><input type="checkbox" id="editor-lines" checked></label>
-      <label class="setting setting-check setting-draft" for="remember-draft"><span>Remember draft on this device</span><input type="checkbox" id="remember-draft" aria-describedby="draft-detail"></label>
-      <button class="button button-outline" type="button" id="ai-settings-entry" hidden>AI Studio settings</button>
-      <button class="button button-outline" type="button" id="template-customize">Customize templates</button>
-      <p id="draft-detail" class="settings-help">Saves your documents, open tabs, and recovery history on this device.</p>
-      <p id="settings-status" class="settings-help" role="status" hidden></p>
+
+        </section>
+        <section class="preferences-section" id="preferences-publishing" aria-labelledby="preferences-publishing-title" hidden>
+          <h3 id="preferences-publishing-title" tabindex="-1">Publishing</h3>
+<div class="preferences-link"><div><strong>Template Studio</strong><p class="settings-help">Import and reuse Word and LaTeX templates.</p></div><button class="button button-outline" type="button" id="studio-template-settings-open">Open Template Studio</button></div>
+<div class="preferences-link"><div><strong>Word design profiles</strong><p class="settings-help">Control typography, branding and table styles.</p></div><button class="button button-outline" type="button" id="template-customize">Customize profiles</button></div>
+      <div class="preferences-link"><div><strong>Publishing presets</strong><p class="settings-help">Reuse a template and export options across documents. Presets require local draft storage.</p></div><button class="button button-outline" type="button" id="presets-manage">Manage presets</button></div>
+      <p class="settings-help">For the current document, open Export and choose Publishing settings.</p>
+        </section>
+        <section class="preferences-section" id="preferences-latex" aria-labelledby="preferences-latex-title" hidden>
+          <h3 id="preferences-latex-title" tabindex="-1">LaTeX</h3>
+<p class="settings-help">Edit and export your source right away. To generate a PDF, set up the optional local Tectonic compiler.</p>
+      <div class="engine-card"><strong id="latex-engine-status" role="status">Compiler not checked</strong><p class="settings-help" id="latex-engine-detected"></p><p class="settings-help" id="latex-engine-note"></p></div>
+      <ol class="engine-steps">
+        <li>Open an official stable release and download the Windows archive for your computer. <a href="https://github.com/tectonic-typesetting/tectonic/releases" target="_blank" rel="noopener noreferrer">Open official downloads</a></li>
+        <li>Extract the archive and keep <code>tectonic.exe</code> in a folder you can find again.</li>
+        <li>Locate the executable below or enter its full path, then test the engine.</li>
+      </ol>
+      <label class="engine-path">Tectonic executable <input id="latex-engine-path" type="text" autocomplete="off" spellcheck="false" placeholder="Full path to tectonic.exe"></label>
+      <div class="empty-actions">
+        <button type="button" class="button button-outline" id="latex-engine-browse" hidden>Locate installed compiler</button>
+        <button type="button" class="button button-primary" id="latex-engine-test">Test engine</button>
+        <button type="button" class="button button-quiet" id="latex-engine-detect">Detect automatically</button>
+      </div>
+      <p class="settings-help">Builds use cached TeX resources by default. If any are missing, MdFlow asks before fetching them for one build.</p>
+      <p class="settings-help"><a href="https://tectonic-typesetting.github.io/en-US/install.html" target="_blank" rel="noopener noreferrer">Installation options</a> · <a href="https://tectonic-typesetting.github.io/book/latest/getting-started/install.html" target="_blank" rel="noopener noreferrer">Tectonic getting started guide</a></p>
+        </section>
+        <section class="preferences-section" id="preferences-ai" aria-labelledby="preferences-ai-title" hidden>
+          <h3 id="preferences-ai-title" tabindex="-1">AI Studio</h3>
+<p class="settings-help">Choose a provider and model to use the Assistant. You review the context and destination before sending a request.</p>
+<div class="ai-settings-content" id="ai-settings" hidden>
+      <label class="setting setting-check"><span>Enable AI Studio</span><input type="checkbox" id="ai-enable" disabled></label>
+      <section aria-labelledby="ai-connections-heading">
+        <div class="ai-between"><h3 id="ai-connections-heading">Connections</h3><button class="button button-outline" id="ai-add" type="button" disabled>Add connection</button></div>
+        <div id="ai-connections"></div>
+      </section>
+      <section aria-labelledby="ai-prompts-heading">
+        <div class="ai-between"><h3 id="ai-prompts-heading">Prompt library</h3><button class="button button-outline" id="ai-add-prompt" type="button">New prompt</button></div>
+        <div id="ai-prompts"></div>
+      </section>
+      <section aria-labelledby="ai-privacy-heading">
+        <h3 id="ai-privacy-heading">Privacy and usage</h3>
+        <p class="ai-meta">Cloud providers receive the approved payload and may retain it. Provider API billing is separate from chat subscriptions. Exact costs are unknown.</p>
+        <form id="ai-limits" class="ai-limits">
+          <label>Input estimate limit <input id="ai-input-limit" type="number" min="256" max="16000" required></label>
+          <label>Max output per request <input id="ai-output-limit" type="number" min="64" max="4096" required></label>
+          <label>Session estimate budget <input id="ai-budget" type="number" min="1024" max="200000" required></label>
+          <label class="ai-check"><input id="ai-track" type="checkbox"> Keep a local usage ledger</label>
+          <p class="ai-meta" id="ai-ledger"></p>
+          <div class="ai-actions"><button class="button button-outline" type="submit">Save limits</button><button class="button button-quiet" id="ai-clear-usage" type="button">Clear usage</button><button class="button button-quiet" id="ai-purge" type="button">Clear all chats</button></div>
+        </form>
+      </section>
+      <p class="ai-message" id="ai-settings-status" role="status"></p>
+    </div>
+<p id="ai-settings-unavailable" class="settings-help">Provider settings require the running MdFlow service.</p>
+        </section>
+        <section class="preferences-section" id="preferences-integrations" aria-labelledby="preferences-integrations-title" hidden>
+          <h3 id="preferences-integrations-title" tabindex="-1">Integrations</h3>
+<div class="integration-content">
+      <div class="preferences-tabs" role="group" aria-label="Integration sections">
+        <button type="button" class="button button-quiet" data-integration-section="clients" aria-pressed="true">Clients</button>
+        <button type="button" class="button button-quiet" data-integration-section="pending" aria-pressed="false">Requests <span id="integrations-indicator" hidden></span></button>
+        <button type="button" class="button button-quiet" data-integration-section="activity" aria-pressed="false">Activity</button>
+        <button type="button" class="button button-quiet" data-integration-section="setup" aria-pressed="false">Setup</button>
+      </div>
+      <label class="setting setting-check"><span>Enable integrations for this session</span><input type="checkbox" id="integrations-enabled" disabled></label>
+      <p class="settings-help" id="integrations-state" role="status">Integrations require the Windows desktop app.</p>
+      <section class="integration-section" data-integration-view="clients" aria-labelledby="integrations-clients-title">
+        <header><h3 id="integrations-clients-title">Connected clients</h3><button class="button button-outline" id="integrations-add" type="button" disabled>Add connection</button></header>
+        <ul class="integration-list" id="integrations-clients"></ul>
+        <p class="settings-help" id="integrations-clients-empty">No connections.</p>
+        <button class="button button-quiet" id="integrations-disconnect" type="button" hidden>Disconnect all</button>
+      </section>
+      <section class="integration-section" data-integration-view="pending" aria-labelledby="integrations-pending-title" hidden>
+        <header><h3 id="integrations-pending-title">Pending requests</h3></header>
+        <ul class="integration-list" id="integrations-pending"></ul>
+        <p class="settings-help" id="integrations-pending-empty">No requests awaiting review.</p>
+      </section>
+      <section class="integration-section" data-integration-view="activity" aria-labelledby="integrations-activity-title" hidden>
+        <header><h3 id="integrations-activity-title">Recent activity</h3><button class="button button-quiet" id="integrations-clear" type="button" disabled>Clear activity</button></header>
+        <p class="settings-help">Up to 200 entries for this session, for at most eight hours. Document text and credentials are excluded.</p>
+        <div class="integration-filters" id="integrations-filter-row" hidden>
+          <label class="integration-filter">Client <select id="integrations-client-filter"><option value="">All clients</option></select></label>
+          <label class="integration-filter">Result <select id="integrations-filter"><option value="">All results</option></select></label>
+        </div>
+        <ul class="integration-list" id="integrations-activity"></ul>
+        <p class="settings-help" id="integrations-activity-empty">No recorded activity.</p>
+      </section>
+      <section class="integration-section" data-integration-view="setup" aria-labelledby="integration-setup-title" hidden>
+        <h3 id="integration-setup-title">CLI, MCP and Web Clipper setup</h3>
+        <p class="settings-help">Keep this desktop workspace open. Source and portable browser sessions can import Markdown manually.</p>
+        <p class="settings-help" id="integrations-profile"></p>
+        <h4>CLI and MCP</h4>
+        <p class="settings-help">Pair a CLI / MCP client in Clients. From the installed MdFlow folder, run the bundled helper to show the local connection details.</p>
+        <pre class="ai-payload">&amp; .\app\runtime\python\python.exe .\app\integration_client.py setup</pre>
+        <p class="settings-help">In your MCP client, set the command to the full path to the bundled Python. Pass the full path to <code>integration_client.py</code>, followed by <code>--client &lt;client-id&gt; mcp</code>.</p>
+        <h4>Web Clipper</h4>
+        <p class="settings-help">Load the unpacked extension in Chrome or Edge. Copy its extension ID and register it from the installed MdFlow folder. Use <code>edge</code> for Edge.</p>
+        <pre class="ai-payload">&amp; .\app\runtime\python\python.exe .\app\integration_client.py register-clipper --browser chrome --extension '&lt;extension-id&gt;' --desktop '.\MdFlow.exe'</pre>
+        <p class="settings-help">Add a Web Clipper connection in Clients using the same extension ID. Open the extension on a page and send a capture to MdFlow for review.</p>
+      </section>
+    </div>
+        </section>
+        <section class="preferences-section" id="preferences-about" aria-labelledby="preferences-about-title" hidden>
+          <h3 id="preferences-about-title" tabindex="-1">Updates and About</h3>
       <section id="app-updates" class="app-updates" aria-labelledby="updates-title" hidden>
         <div class="updates-heading"><h3 id="updates-title">Updates</h3><span id="app-version"></span></div>
         <label class="setting setting-check"><span>Check for updates automatically</span><input type="checkbox" id="automatic-updates"></label>
@@ -1095,9 +1404,39 @@
         </div>
         <p id="updates-status" class="settings-help" role="status"></p>
       </section>
+      <p class="settings-help"><span class="author-credit">Built by <a href="https://www.linkedin.com/in/abdelhai-benmoussa/" target="_blank" rel="noopener noreferrer" aria-label="Abdelhai Benmoussa on LinkedIn" title="Open LinkedIn in a new tab">Abdelhai Benmoussa<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a></span></p>
+        </section>
+        <p id="settings-status" class="settings-help" role="status" hidden></p>
+      </div>
     </div>
   </dialog>
-
+  <dialog id="integration-pair" class="settings-dialog integrations-dialog" aria-labelledby="integration-pair-title">
+    <header class="settings-header"><h2 id="integration-pair-title">Add connection</h2><button class="button icon-button" type="button" data-integration-close aria-label="Close pairing"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <form id="integration-pair-form" class="settings-content integration-content">
+      <label class="setting">Client type <select id="integration-kind"><option value="tool">CLI / MCP client</option><option value="clipper">Web Clipper</option></select></label>
+      <label class="integration-field">Connection label <input id="integration-label" maxlength="80" required></label>
+      <p class="settings-help">You choose this label. MdFlow assigns a separate authenticated client ID.</p>
+      <label class="integration-field" id="integration-origin-row" hidden>Browser extension ID <input id="integration-origin" maxlength="32" pattern="[a-p]{32}" autocomplete="off" spellcheck="false"></label>
+      <div id="integration-tool">
+        <fieldset><legend>Permissions</legend><div class="integration-options" id="integration-permissions"></div></fieldset>
+        <fieldset><legend>Workspace access</legend><div class="integration-options" id="integration-scopes"></div></fieldset>
+        <p class="settings-help">A selected project includes its documents while they belong to that project. A client may send returned data to its AI provider.</p>
+      </div>
+      <p class="settings-help" id="integration-pair-state" role="status">Connections expire after eight hours or when this desktop session ends.</p>
+      <div class="settings-actions"><button class="button button-outline" type="button" data-integration-close>Cancel</button><button id="integration-authorize" class="button button-primary" type="submit">Authorize connection</button></div>
+    </form>
+  </dialog>
+  <dialog id="integration-review" class="settings-dialog integrations-dialog review-dialog" aria-labelledby="integration-review-title">
+    <header class="settings-header"><h2 id="integration-review-title">Review request</h2><button class="button icon-button" type="button" data-integration-close aria-label="Close review"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <div class="settings-content integration-content">
+      <p class="settings-help" id="integration-review-client"></p>
+      <p id="integration-review-target"></p>
+      <label class="integration-field" id="integration-destination-row" hidden>Destination <select id="integration-destination"></select></label>
+      <div class="ai-diff" id="integration-review-content" hidden></div>
+      <p class="settings-help" id="integration-review-note" role="status"></p>
+      <div class="settings-actions"><button class="button button-outline" id="integration-deny" type="button">Deny</button><button class="button button-primary" id="integration-approve" type="button">Approve</button></div>
+    </div>
+  </dialog>
   <dialog id="update-draft-dialog" class="settings-dialog" aria-labelledby="update-draft-title">
     <div class="settings-header"><h2 id="update-draft-title">Save your drafts before updating</h2></div>
     <form method="dialog" class="settings-content">

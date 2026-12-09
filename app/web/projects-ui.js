@@ -8,7 +8,7 @@ const defaults = { template: "modern", paper: "Letter", orientation: "portrait",
   header: "", footer: "", pageNumbers: false, toc: false };
 
 export function setupProjects({ storage, enabled, request, open, selectProject, current, refreshDocuments,
-  flush, templates, report, download, apply, currentSettings, setBusy }) {
+  flush, documentRow, templates, report, download, apply, currentSettings, setBusy }) {
   const form = get("project-form");
   const dialog = get("project-dialog");
   const rail = get("project-list");
@@ -34,7 +34,7 @@ export function setupProjects({ storage, enabled, request, open, selectProject, 
     get("project-privacy").hidden = enabled();
     const preset = defaultFor(active);
     get("project-template-warning").hidden = !preset || !preset.template.startsWith("custom-") || Boolean(templates.get(preset.template));
-    for (const id of ["project-add", "project-import", "presets-manage"]) get(id).disabled = !enabled();
+    for (const id of ["project-add", "project-import", "project-manage", "presets-manage"]) get(id).disabled = !enabled();
     get("publish-preset").disabled = !catalog.presets.length;
     const key = JSON.stringify([active, catalog.projects, catalog.assignments]);
     if (railKey === key) return;
@@ -91,6 +91,7 @@ export function setupProjects({ storage, enabled, request, open, selectProject, 
     const select = get("project-default");
     get("project-name-field").hidden = false;
     get("project-choice-field").hidden = true;
+    get("project-move-list").hidden = true;
     get("project-default-field").hidden = !row;
     name.required = true;
     name.value = row?.name || "";
@@ -104,18 +105,37 @@ export function setupProjects({ storage, enabled, request, open, selectProject, 
     name.focus();
   }
 
-  function move(row) {
+  function move(rows) {
     if (!enabled()) return report("Turn on Remember draft to organize documents into projects.", true);
+    const one = rows.length === 1;
+    const previous = rows.map(row => ({ ...row, projectId: assigned(row.id) }));
     const select = get("project-choice");
     get("project-name").required = false;
     get("project-name-field").hidden = get("project-default-field").hidden = true;
     get("project-choice-field").hidden = false;
-    fields(select, [["Unassigned", ""], ...catalog.projects.map(item => [item.name, item.id])], assigned(row.id));
-    editDialog("Move " + row.name, "Move document", async () => {
-      if (!await flush(row.id)) throw new Error("Save the document before moving it.");
-      await storage.moveToProject(row.id, select.value || null);
+    const list = get("project-move-list");
+    list.hidden = one;
+    list.open = false;
+    list.querySelector("ul").replaceChildren(...rows.map(row => {
+      const item = document.createElement("li");
+      item.textContent = row.name;
+      return item;
+    }));
+    fields(select, [["Unassigned", ""], ...catalog.projects.map(item => [item.name, item.id])], one ? previous[0].projectId : "");
+    editDialog(one ? "Move " + rows[0].name : "Move " + rows.length + " documents",
+      one ? "Move document" : "Move " + rows.length + " documents", withBusy(async () => {
+      const destination = select.value || null;
+      const entries = [];
+      for (const row of previous) {
+        if (documentRow(row.id)?.revision !== row.revision)
+          throw new Error("“" + row.name + "” changed. Reopen Move to review it again.");
+        if (!await flush(row.id)) throw new Error("Save “" + row.name + "” before moving it.");
+        entries.push({ id: row.id, revision: documentRow(row.id)?.revision, projectId: row.projectId });
+      }
+      await storage.moveDocuments(entries, destination);
       await refreshDocuments();
-    });
+      report((one ? "Document moved to " : rows.length + " documents moved to ") + (find(destination)?.name || "Unassigned") + ".");
+    }));
     select.focus();
   }
 
@@ -167,18 +187,94 @@ export function setupProjects({ storage, enabled, request, open, selectProject, 
   };
 
   get("project-add").onclick = () => editProject();
+  const manager = get("manage-projects-dialog");
+  const managerList = get("manage-projects-list");
+  const managerStatus = get("manage-projects-status");
+  const managerRemove = get("manage-projects-remove");
+  const managerSelection = new Set();
+  let managerAnchor;
+
+  function syncManager() {
+    const count = managerSelection.size;
+    managerStatus.textContent = count ? count + (count === 1 ? " project selected" : " projects selected") :
+      catalog.projects.length ? "No projects selected" : "No projects yet";
+    managerRemove.disabled = !count;
+    for (const box of managerList.querySelectorAll("input")) box.checked = managerSelection.has(box.value);
+  }
+
+  function drawManager() {
+    managerList.replaceChildren(...catalog.projects.map((project, index) => {
+      const row = document.createElement("li");
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      const name = document.createElement("span");
+      check.type = "checkbox";
+      check.value = project.id;
+      name.textContent = project.name;
+      check.onclick = event => {
+        const start = event.shiftKey && managerAnchor != null ? managerAnchor : index;
+        for (const item of catalog.projects.slice(Math.min(index, start), Math.max(index, start) + 1)) {
+          if (check.checked) managerSelection.add(item.id);
+          else managerSelection.delete(item.id);
+        }
+        managerAnchor = index;
+        syncManager();
+      };
+      label.append(check, name);
+      row.append(label);
+      return row;
+    }));
+    get("manage-projects-all").disabled = !catalog.projects.length;
+    syncManager();
+  }
+
+  get("project-manage").onclick = () => {
+    managerSelection.clear();
+    managerAnchor = undefined;
+    drawManager();
+    manager.showModal();
+  };
+  get("manage-projects-all").onclick = () => {
+    for (const { id } of catalog.projects) managerSelection.add(id);
+    syncManager();
+  };
+  get("manage-projects-clear").onclick = () => { managerSelection.clear(); managerAnchor = undefined; syncManager(); };
+  managerRemove.onclick = async () => {
+    const selected = catalog.projects.filter(project => managerSelection.has(project.id));
+    const count = selected.length;
+    if (!count) return;
+    await confirmWorkspace({ title: "Remove " + count + (count === 1 ? " project?" : " projects?"),
+      items: selected.map(project => project.name),
+      text: "Their documents stay in the library as unassigned. Applied publishing settings are kept.",
+      apply: count === 1 ? "Remove project" : "Remove projects",
+      destructive: true,
+      handle: withBusy(async () => {
+        for (const { id } of selected) if (!await flush(null, id))
+          throw new Error("A project document could not be saved. Resolve the save error before removing projects.");
+        const currentRemoved = managerSelection.has(current());
+        await storage.deleteProjects(selected);
+        managerSelection.clear();
+        managerAnchor = undefined;
+        await refreshDocuments();
+        if (currentRemoved) selectProject(null);
+        drawManager();
+        report(count + (count === 1 ? " project removed." : " projects removed."));
+      }),
+    });
+  };
   get("project-settings").onclick = () => { get("project-menu").open = false; editProject(find(current())); };
   get("project-export").onclick = () => { get("project-menu").open = false; void saveArchive().catch(error => report(error.message, true)); };
   get("project-delete").onclick = () => {
     get("project-menu").open = false;
     const project = find(current());
     if (!project) return;
-    void confirmWorkspace({ title: "Delete " + project.name + "?", text: "Its documents will return to All Documents. Applied document settings will be kept.",
-      apply: "Delete project", handle: async () => {
-        await storage.deleteProject(project.id);
+    void confirmWorkspace({ title: "Remove " + project.name + "?", text: "Its documents stay in the library as unassigned. Applied publishing settings are kept.",
+      apply: "Remove project", destructive: true, handle: withBusy(async () => {
+        if (!await flush(null, project.id)) throw new Error("A project document could not be saved. Resolve the save error before removing the project.");
+        await storage.deleteProjects([project]);
         await refreshDocuments();
         selectProject(null);
-      } });
+      }) });
   };
 
   const presetDialog = get("publishing-dialog");

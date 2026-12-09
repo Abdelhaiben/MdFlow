@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from binascii import Error as Base64Error
 import errno
 from html import escape
 from http.client import HTTPConnection, HTTPException
@@ -23,19 +24,23 @@ import webbrowser
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from xml.etree import ElementTree
+from xml.parsers.expat import ExpatError
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as DecompressionError
 
 from ai_studio import AIError, BODY_LIMIT as AI_BODY_LIMIT, Studio
+from bridge_conversion import convert_bridge
 from export_options import IMAGE_URI, LOGO_LIMIT, PdfUnavailable, collect_images, document_html, pdf_browser, render_pdf, rich_images
 from latex_compiler import LatexCompiler
 from latex_sources import SOURCE_LIMIT, SOURCE_TRANSPORT_LIMIT, export_source_zip, import_source_zip, validate_tree
 from markdown_math import normalize_math
 from project_archive import LIMIT as ARCHIVE_LIMIT, TRANSPORT_LIMIT, pack_project, read_json, unpack_project
 from template_profiles import MARGINS, PRESETS, TABLE_STYLES, extract_profile, validate_profile
+from template_studio import analyze_latex, analyze_word, native_table_style, word_preview_package, word_reference
 from updates import VERSION, UpdateChecker, download_update
 from word_conversion import WORD_OUTPUTS, WordConversionError, convert_with_word, self_contained_word, word_renderer
 from word_layout import format_word_document
+from word_page_edit import replace_word_text
 
 
 ROOT = Path(__file__).resolve().parent
@@ -63,6 +68,7 @@ STATIC_FILES = {
     "/styles.css": ("web/styles.css", "text/css; charset=utf-8"),
     "/document.css": ("web/document.css", "text/css; charset=utf-8"),
     "/editor.bundle.js": ("web/editor.bundle.js", "text/javascript; charset=utf-8"),
+    "/appearance.js": ("web/appearance.js", "text/javascript; charset=utf-8"),
     "/icon.svg": ("web/icon.svg", "image/svg+xml"),
     "/vendor/pdf.min.mjs": ("web/vendor/pdf.min.mjs", "text/javascript; charset=utf-8"),
     "/vendor/pdf.worker.min.mjs": ("web/vendor/pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
@@ -106,7 +112,7 @@ def table_alignment(match):
 
 def convert(document, output_format, pandoc, template="modern", *,
             input_format=MARKDOWN_FORMAT, images=None, image_mode="embed", toc=False, headings="atx",
-            math_warnings=None, diagnostics=None):
+            math_warnings=None, diagnostics=None, reference_doc=None):
     if input_format == MARKDOWN_FORMAT and output_format != MARKDOWN_WRITER and isinstance(document, str):
         document = normalize_math(document)
     command = [
@@ -121,7 +127,9 @@ def convert(document, output_format, pandoc, template="modern", *,
         command.append("--track-changes=accept")
     if output_format == "docx":
         command.append("--output=-")
-        if template is not None:
+        if reference_doc is not None:
+            command.append(f"--reference-doc={reference_doc}")
+        elif template is not None:
             command.append(f"--reference-doc={ROOT / 'resources' / 'templates' / WORD_TEMPLATES[template]}")
     elif output_format == "odt":
         command.append("--output=-")
@@ -232,10 +240,29 @@ def export_document(payload, document, input_format, template, server, format_na
     if format_name == "text":
         image_mode = "description"
     reference = None if template in {"none", "minimal", "classic"} or profile else template
-    result = convert(document, output_format, server.pandoc, reference,
-                     input_format=input_format, images=images, image_mode=image_mode,
-                     toc=payload.get("toc") is True and format_name in {"docx", "pdf", "html"},
-                     headings=payload.get("headings", "atx"), math_warnings=math_warnings, diagnostics=diagnostics)
+    def export(reference_doc=None):
+        return convert(document, output_format, server.pandoc, reference,
+                       input_format=input_format, images=images, image_mode=image_mode,
+                       toc=payload.get("toc") is True and format_name in {"docx", "pdf", "html"},
+                       headings=payload.get("headings", "atx"), math_warnings=math_warnings, diagnostics=diagnostics,
+                       reference_doc=reference_doc)
+
+    native = payload.get("nativeTemplate") if format_name == "docx" else None
+    if native is not None:
+        if not isinstance(native, str) or len(native) > (WORD_LIMIT + 2) // 3 * 4:
+            raise ValueError("Choose a Word template up to 10 MB.")
+        try:
+            original_template = base64.b64decode(native, validate=True)
+            safe_reference = word_reference(original_template)
+            native_table = native_table_style(original_template)
+        except (BadZipFile, Base64Error, DecompressionError, ElementTree.ParseError) as error:
+            raise ValueError("The native Word template could not be read. Use its extracted design profile.") from error
+        with TemporaryDirectory(prefix="mdflow-word-template-") as temporary:
+            path = Path(temporary) / "reference.docx"
+            path.write_bytes(safe_reference)
+            result = export(path)
+        return format_word_document(result, native_table=native_table)
+    result = export()
     if format_name == "docx":
         return format_word_document(result, numbered, neutral=template == "none", profile=profile,
                                     paper=requested_paper, orientation=requested_orientation, header=header, footer=footer,
@@ -462,8 +489,14 @@ class ConverterHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/latex/"):
             self.latex_action(self.path.removeprefix("/api/latex/"))
             return
+        if self.path == "/api/bridge/convert":
+            self.bridge_convert()
+            return
         if self.path == "/api/word/import":
             self.import_word()
+            return
+        if self.path == "/api/word/page-edit":
+            self.edit_word_page()
             return
         if self.path == "/api/check-update":
             self.send_bytes(HTTPStatus.OK, json.dumps(self.server.updates.check()).encode(), "application/json")
@@ -473,6 +506,9 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
         if self.path in {"/api/template/import", "/api/template/validate"}:
             self.template_profile()
+            return
+        if self.path in {"/api/template-studio/word", "/api/template-studio/word-content", "/api/template-studio/word-preview", "/api/template-studio/latex"}:
+            self.template_studio()
             return
         if urlsplit(self.path).path == "/api/convert-file":
             self.convert_file()
@@ -719,6 +755,31 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
         self.send_bytes(HTTPStatus.OK, body, content_type)
 
+    def bridge_convert(self):
+        try:
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("Choose a document to convert.")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= SOURCE_TRANSPORT_LIMIT:
+                raise ValueError("The conversion request exceeds its size limit.")
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError("The conversion request is incomplete.")
+            payload = read_json(data)
+            if isinstance(payload, dict) and payload.get("source") == "markdown" and isinstance(payload.get("content"), str):
+                images = payload.get("images", {})
+                if isinstance(images, dict):
+                    payload["images"] = {**markdown_images(payload["content"]), **images}
+            result = convert_bridge(payload, self.server.pandoc, convert)
+            body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+        except (ValueError, TypeError, KeyError, RecursionError) as error:
+            self.send_problem(HTTPStatus.BAD_REQUEST, str(error) if type(error) is ValueError else "The document could not be read.")
+            return
+        except (OSError, subprocess.SubprocessError):
+            self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, "Pandoc could not convert this document.")
+            return
+        self.send_bytes(HTTPStatus.OK, body, "application/json")
+
     def latex_action(self, action):
         if action not in {"engine", "compile", "cancel", "import", "export", "markdown"}:
             self.send_problem(HTTPStatus.NOT_FOUND, "This LaTeX action is unavailable.")
@@ -768,6 +829,46 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
         self.send_bytes(HTTPStatus.OK, body, "application/json")
 
+    def template_studio(self):
+        word = not self.path.endswith("/latex")
+        sample = self.path.endswith("/word-content")
+        try:
+            if self.headers.get_content_type() != (WORD_TYPE if word else "application/json"):
+                raise ValueError("Choose a Word or LaTeX template.")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= (WORD_LIMIT if word else SOURCE_TRANSPORT_LIMIT):
+                raise ValueError("The template exceeds its size limit.")
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError("The template upload is incomplete.")
+            if self.path.endswith("/word-preview"):
+                if not self.server.word_renderer:
+                    raise ValueError("Install desktop Word to preview the original layout here.")
+                safe, cached = word_preview_package(data)
+                body = convert_with_word(safe, "pdf", self.server.word_renderer)
+                if len(body) > REQUEST_LIMIT:
+                    raise ValueError("The Word preview exceeds its size limit.")
+                self.send_bytes(HTTPStatus.OK, body, "application/pdf",
+                                conversion_mode="word-static-objects" if cached else "word-layout")
+                return
+            report = analyze_word(data) if word else analyze_latex(read_json(data))
+            if sample:
+                diagnostics = {}
+                html = convert(data, "html5", self.server.pandoc, input_format="docx", image_mode="preview", diagnostics=diagnostics)
+                self.send_bytes(HTTPStatus.OK, html, "text/html; charset=utf-8", diagnostics=diagnostics)
+                return
+            body = json.dumps(report, ensure_ascii=False).encode("utf-8")
+        except (ValueError, TypeError, BadZipFile, DecompressionError, ElementTree.ParseError, EOFError, KeyError, RecursionError) as error:
+            self.send_problem(HTTPStatus.BAD_REQUEST, str(error) if type(error) is ValueError else "The template could not be analyzed.")
+            return
+        except (OSError, subprocess.SubprocessError):
+            self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, "Pandoc could not read the Word template body.")
+            return
+        except WordConversionError as error:
+            self.send_problem(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
+            return
+        self.send_bytes(HTTPStatus.OK, body, "application/json")
+
     def template_profile(self):
         importing = self.path == "/api/template/import"
         expected = WORD_TYPE if importing else "application/json"
@@ -789,6 +890,25 @@ class ConverterHandler(BaseHTTPRequestHandler):
             self.send_problem(HTTPStatus.BAD_REQUEST, str(error) if type(error) is ValueError else "The template settings could not be read.")
             return
         self.send_bytes(HTTPStatus.OK, json.dumps(profile).encode(), "application/json")
+
+    def edit_word_page(self):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if self.headers.get_content_type() != "application/json" or not 0 < size <= ((WORD_LIMIT + 2) // 3 * 4 + 64000):
+                raise ValueError("Choose a Word file up to 10 MB.")
+            raw = self.rfile.read(size)
+            payload = read_json(raw)
+            if len(raw) != size or not isinstance(payload, dict) or not isinstance(payload.get("document"), str):
+                raise ValueError("The Word edit could not be read.")
+            document = base64.b64decode(payload["document"], validate=True)
+            result = replace_word_text(document, payload.get("selected"), payload.get("replacement"))
+        except (Base64Error, BadZipFile, DecompressionError, EOFError, ElementTree.ParseError, ExpatError, KeyError, RecursionError):
+            self.send_problem(HTTPStatus.BAD_REQUEST, "The Word file could not be edited.")
+            return
+        except ValueError as error:
+            self.send_problem(HTTPStatus.BAD_REQUEST, str(error))
+            return
+        self.send_bytes(HTTPStatus.OK, result, WORD_TYPE)
 
     def import_word(self):
         if self.headers.get_content_type() != WORD_TYPE:

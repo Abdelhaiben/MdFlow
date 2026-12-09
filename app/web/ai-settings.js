@@ -15,7 +15,6 @@ export function aiButton(label, run, style = "quiet") {
 }
 
 export function setupAISettings({ api, state, update, clearChats, promptsChanged }) {
-  const dialog = ai("settings");
   const connection = ai("connection");
   const models = new Map();
   const tests = new Map();
@@ -250,9 +249,10 @@ export function setupAISettings({ api, state, update, clearChats, promptsChanged
     ai("add-prompt").focus();
   };
   return {
-    async open() {
+    async load() {
       ai("settings-status").textContent = "";
-      if (!dialog.open) dialog.showModal();
+      ai("enable").disabled = true;
+      ai("add").disabled = true;
       try {
         update(await api("state", {}));
         render();

@@ -8,6 +8,7 @@ import { decodeLatexBytes, setupLatexPDF } from "./latex-pdf.js";
 import { latexStarter, latexTemplates } from "./latex-templates.js";
 import { confirmWorkspace } from "./workspace-ui.js";
 import { setupSplitPane } from "./split-pane.js";
+import { setupLatexVisual } from "./latex-visual.js";
 
 const get = id => document.getElementById("latex-" + id);
 const engineKey = "mdflow:latex:tectonic";
@@ -23,10 +24,11 @@ function dialogChoice(dialog) {
   return decision;
 }
 
-export function setupLatexStudio({ request, report, mark, flush, persistent, scheduleSession, saveVersion, download, styleNonce, fileMode, ai }) {
+export function setupLatexStudio({ request, report, mark, flush, persistent, scheduleSession, saveVersion, download, styleNonce, fileMode, openPreferences, ai }) {
   const viewer = setupLatexPDF();
   const name = get("name");
   const mount = get("editor");
+  const visualMount = get("visual");
   const figure = get("figure");
   const fileTree = get("tree");
   const panel = get("files");
@@ -37,13 +39,32 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
   const engineStatus = get("engine-status");
   const sourcePane = frame.querySelector(".latex-source-pane");
   const previewPane = frame.querySelector(".latex-preview-pane");
-  let tab, editor, build, preparing = false, outlineTimer, engineAttempt, engine, engineProblem = "", engineChecked = false;
+  let tab, editor, build, preparing = false, outlineTimer, engineAttempt, engine, engineChecked = false;
   let selectedEngine = "";
   try { selectedEngine = localStorage.getItem(engineKey) || ""; } catch { /* Session settings still work. */ }
   const webview = window.chrome?.webview;
   const viewButtons = [...frame.querySelectorAll("[data-latex-view]")];
   const exports = [...document.querySelectorAll("[data-latex-export]")];
   const divider = get("divider");
+  const visual = setupLatexVisual(visualMount, {
+    read: () => tab && currentFile() ? { file: currentFile(), tree: tab.draft.latex } : null,
+    goToSource(offset) {
+      const anchor = currentFile().data.slice(0, offset).replace(/\r\n/g, "\n").length;
+      setView("edit");
+      editor?.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
+      editor?.focus();
+    },
+    apply(changes) {
+      if (!editor) throw new Error("Open the LaTeX source file first.");
+      const raw = currentFile().data;
+      const normalized = raw.replace(/\r\n/g, "\n");
+      if (normalized !== editor.state.doc.toString()) throw new Error("The LaTeX source changed. Reopen the Visual edit.");
+      const offset = index => raw.slice(0, index).replace(/\r\n/g, "\n").length;
+      editor.dispatch({ changes: { ...changes, from: offset(changes.from), to: offset(changes.to) },
+        annotations: isolateHistory.of("full"), userEvent: "input" });
+    },
+    report,
+  });
   setupSplitPane({ grid: get("document-panes"), divider, widthProperty: "--latex-source-width",
     leadingName: "Source", trailingName: "PDF preview", minimumWidth: 220,
     onResize: () => editor?.requestMeasure(), onSave() {} });
@@ -97,7 +118,8 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     const view = narrow.matches && desired === "split" ? "edit" : desired;
     frame.dataset.view = view;
     sourcePane.hidden = view === "preview";
-    previewPane.hidden = view === "edit";
+    previewPane.hidden = view === "edit" || view === "visual";
+    renderVisualMode();
     divider.hidden = view !== "split";
     for (const button of viewButtons) {
       button.hidden = narrow.matches && button.dataset.latexView === "split";
@@ -108,6 +130,15 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     get("files-toggle").setAttribute("aria-expanded", String(!panel.hidden));
     editor?.requestMeasure();
     scheduleSession();
+  }
+
+  function renderVisualMode() {
+    const visualMode = frame.dataset.view === "visual";
+    visualMount.hidden = !visualMode;
+    mount.hidden = visualMode || !editor;
+    figure.hidden = visualMode || Boolean(editor);
+    get("find").disabled = visualMode || !editor;
+    if (visualMode) visual.render();
   }
 
   function renderOutline() {
@@ -220,14 +251,34 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     get("cancel").hidden = !running;
     get("cancel").disabled = Boolean(running && build.cancelled);
     get("download-packages").hidden = !state.needsPackages || running;
-    get("engine-open").textContent = engine ? "Tectonic " + engine.version.split("+")[0] : "Tectonic";
+    get("engine-open").textContent = engine ? "Tectonic " + engine.version.split("+")[0] : "Set up LaTeX";
     get("engine-open").title = engine?.path || "Compiler settings";
     get("pdf-empty").hidden = Boolean(result);
-    get("pdf-search").hidden = !result;
-    get("empty-title").textContent = running ? "Building PDF" : engineChecked && !engine ? "Tectonic required for PDF" : "PDF preview";
-    get("empty-detail").textContent = running ? "The preview will open after compilation." :
-      engineChecked && !engine ? "Open Tectonic settings to detect or select the optional compiler." :
-        "Compile the main document to read its PDF here.";
+    const missing = engineChecked && !engine;
+    const problem = state.needsPackages ? "TeX resources needed" : state.cancelled ? "Build cancelled" : "Build failed";
+    get("empty-title").textContent = running ? "Building PDF" : fileMode ? "PDF builds need the MdFlow service" :
+      missing ? "Set up a compiler to create a PDF" : state.failure ? problem : "Your PDF preview";
+    get("empty-detail").textContent = running ? (build.network
+      ? "This build may fetch missing TeX resources. You can cancel while it runs."
+      : "Tectonic is building the PDF with locally cached resources.") :
+      fileMode ? "You can edit your source here. Open MdFlow from the launcher to compile it." :
+      missing ? "You can edit and export your source now. Set up Tectonic to build the PDF on this device." :
+      state.needsPackages ? "This build needs resources that aren’t cached on this device."
+        : state.cancelled ? "Your source is ready for another build."
+        : state.failure ? "Open Problems to find the error and jump to its source."
+        : "Compile the main source file to see the result here.";
+    const next = get("empty-action");
+    next.hidden = fileMode || running || Boolean(build) || (!engine && !engineChecked);
+    next.textContent = missing ? "Set up LaTeX" : state.needsPackages ? "Download resources and compile" :
+      state.failure && !state.cancelled ? "Open problems" : "Compile PDF";
+    next.onclick = missing ? openEngine : state.needsPackages ? () => void compile(true) :
+      state.failure && !state.cancelled ? () => {
+        state.problems = true;
+        renderBuild();
+        get("problems-toggle").focus();
+      } : () => void compile();
+    get("empty-locate").hidden = !missing || !webview || running;
+    get("empty-edit").hidden = running || Boolean(result);
     get("problems-toggle").textContent = "Problems" + (errors || warnings ? " · " + (errors + warnings) : "");
     get("problems-toggle").setAttribute("aria-expanded", String(state.problems));
     get("build-output").hidden = !state.problems;
@@ -237,7 +288,8 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     get("diagnostics").hidden = state.rawLog;
     get("log").textContent = state.log || "Build output appears after compilation.";
     const list = get("diagnostics");
-    list.replaceChildren(...state.diagnostics.map(problem => {
+    const actionable = state.diagnostics.filter(problem => problem.severity !== "info");
+    list.replaceChildren(...actionable.map(problem => {
       const row = document.createElement("li");
       const file = tab.draft.latex.files.find(item => item.path === problem.path);
       const text = (file ? file.path + (problem.line ? ":" + problem.line : "") + " · " : "") + problem.message;
@@ -249,7 +301,7 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
       }
       label.textContent = text;
       const severity = document.createElement("strong");
-      severity.textContent = { error: "Error", warning: "Warning", info: "Info" }[problem.severity] || "Info";
+      severity.textContent = problem.severity === "error" ? "Error" : "Warning";
       row.dataset.severity = problem.severity;
       row.append(severity, label);
       const explain = document.createElement("button");
@@ -263,7 +315,7 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
       row.append(explain);
       return row;
     }));
-    if (!state.diagnostics.length) {
+    if (!actionable.length) {
       const row = document.createElement("li");
       row.textContent = state.failure || (result ? "No problems reported." : "Diagnostics appear after compilation.");
       list.append(row);
@@ -280,6 +332,7 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     if (tab.latex.result && !status.textContent.includes("Preview out of date")) renderBuild();
     clearTimeout(outlineTimer);
     if (tab.latex.outline) outlineTimer = setTimeout(renderOutline, 230);
+    if (frame.dataset.view === "visual") queueMicrotask(() => visual.render());
   }
 
   function openFile(id, line, focus = true) {
@@ -288,7 +341,7 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     if (!file) return;
     if (focus && (narrow.matches || frame.dataset.view === "preview")) {
       tab.latex.drawer = false;
-      setView("edit");
+      setView(frame.dataset.view === "visual" ? "visual" : "edit");
     }
     if (tab.latex.active !== id || !editor) {
       stashFile();
@@ -308,6 +361,8 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
           text: file.data, tree: () => owner.draft.latex,
           path: () => owner.draft.latex.files.find(item => item.id === id)?.path || file.path,
           onChange(text, previous) {
+            const raw = owner.draft.latex.files.find(item => item.id === id)?.data;
+            if (raw?.includes("\r\n") && !/(^|[^\r])\n/.test(raw)) text = text.replace(/\n/g, "\r\n");
             if (new TextEncoder().encode(text).length > latexTextLimit || text.includes("\0")) {
               const instance = editor;
               queueMicrotask(() => { if (editor === instance) editor.setState(previous); });
@@ -355,7 +410,8 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
       const target = editor.state.doc.line(Math.max(1, Math.min(editor.state.doc.lines, line))).from;
       editor.dispatch({ selection: { anchor: target }, effects: EditorView.scrollIntoView(target, { y: "center" }) });
     }
-    if (focus) (editor || get("active-path")).focus();
+    renderVisualMode();
+    if (focus) (frame.dataset.view === "visual" ? visualMount : editor || get("active-path")).focus();
     updatePosition();
   }
 
@@ -380,6 +436,7 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
   }
 
   function detach() {
+    visual.clear();
     if (!tab) return;
     clearTimeout(outlineTimer);
     stashFile();
@@ -393,28 +450,35 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     const attempt = Symbol();
     engineAttempt = attempt;
     engineStatus.textContent = "Testing Tectonic…";
+    get("engine-note").textContent = "";
     get("engine-test").disabled = true;
+    get("engine-detect").disabled = true;
     try {
       const response = await request("latex/engine", { engine: path || null });
       const tested = await response.json();
       if (engineAttempt !== attempt) return null;
       engine = tested;
-      engineProblem = "";
       if (save) {
         selectedEngine = path;
+        enginePath.value = path;
         try { localStorage.setItem(engineKey, selectedEngine); } catch { /* Use it for this session. */ }
       }
-      engineStatus.textContent = "Tectonic " + tested.version + " is ready.";
+      engineStatus.textContent = "Tectonic " + tested.version + " passed the engine test";
+      get("engine-detected").textContent = tested.path;
+      get("engine-note").textContent = "Compile a document to check which TeX resources are available offline.";
     } catch (error) {
       if (engineAttempt !== attempt) return null;
       if (path === selectedEngine) engine = null;
-      engineProblem = error.message;
-      engineStatus.textContent = error.message;
+      engineStatus.textContent = /required compile options|0\.17\.0/.test(error.message) ? "Incompatible compiler" :
+        error.message.includes("unavailable") ? "Compiler not found" : "Compiler test failed";
+      get("engine-detected").textContent = engine ? "Current compiler: " + engine.path : "";
+      get("engine-note").textContent = error.message;
     } finally {
       if (engineAttempt === attempt) {
         engineAttempt = null;
         engineChecked = true;
         get("engine-test").disabled = false;
+        get("engine-detect").disabled = false;
         renderBuild();
       }
     }
@@ -422,26 +486,23 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
   }
 
   function openEngine() {
-    const dialog = get("engine-dialog");
-    if (dialog.open) return;
-    enginePath.value = selectedEngine;
-    engineStatus.textContent = engine ? "Tectonic " + engine.version + " is ready." : engineProblem;
-    dialog.showModal();
+    openPreferences("latex");
   }
 
-  async function compile(allowPackages = false) {
+  async function compile(allowPackages = false, integration = null) {
     const owner = tab;
     if (!owner || build || preparing || fileMode) return;
     preparing = true;
     try {
-      await prepareCompile(owner, allowPackages);
+      return await prepareCompile(owner, allowPackages, integration);
     } finally {
       preparing = false;
     }
   }
 
-  async function prepareCompile(owner, allowPackages) {
-    if (!engine && !await testEngine(selectedEngine)) { if (tab === owner) openEngine(); return; }
+  async function prepareCompile(owner, allowPackages, integration) {
+    if (!engine && !await testEngine(selectedEngine)) { if (!integration && tab === owner) openEngine(); return "unavailable"; }
+    integration?.guard();
     if (tab !== owner || build) return;
     const tree = owner.draft.latex;
     if (tree.imported || allowPackages) {
@@ -451,21 +512,27 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
           (tree.imported ? "Compile only source you trust. Tectonic disables known insecure features and runs with your account’s permissions." : ""),
         apply: allowPackages ? "Download and compile" : "Trust and compile",
       });
-      if (decision !== "apply" || tab !== owner || owner.draft.latex !== tree || build) return;
+      if (decision !== "apply") return "denied";
+      if (tab !== owner || owner.draft.latex !== tree || build) return "conflict";
     }
-    const job = { id: crypto.randomUUID(), tab: owner, cancelled: false, started: false };
+    integration?.guard();
+    const job = { id: crypto.randomUUID(), tab: owner, cancelled: false, started: false, network: allowPackages };
     build = job;
     owner.latex.failure = "";
+    owner.latex.cancelled = false;
     owner.latex.needsPackages = false;
     renderBuild();
     const remembered = persistent();
     const generation = owner.generation;
+    const abort = () => { if (build === job) void cancel(); };
+    integration?.signal.addEventListener("abort", abort, { once: true });
     try {
       if (remembered && !await flush(owner)) throw new Error(owner.error?.message || "Wait for the current source changes to save, then compile again.");
       if (owner.generation !== generation || owner.draft.latex !== tree || remembered !== persistent()) {
         throw new Error("The source changed while saving. Compile again to build the latest revision.");
       }
       if (job.cancelled) throw new Error("Compilation cancelled.");
+      integration?.guard();
       const revision = remembered ? owner.revision : 0;
       job.started = true;
       const response = await request("latex/compile", { job: job.id, tree, confirmed: tree.imported, allowPackages, engine: engine.path });
@@ -483,12 +550,16 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
         if (narrow.matches && frame.dataset.view === "edit" && generation === owner.generation) setView("preview");
         void viewer.show(pdf, viewer.position());
       }
+      return owner.generation === generation ? "completed" : "conflict";
     } catch (error) {
       owner.latex.failure = error.message;
+      owner.latex.cancelled = job.cancelled || Boolean(integration?.signal.aborted);
       owner.latex.failedSinceResult = true;
       owner.latex.problems = true;
       owner.latex.rawLog = false;
+      return job.cancelled || integration?.signal.aborted ? "cancelled" : "failed";
     } finally {
+      integration?.signal.removeEventListener("abort", abort);
       build = null;
       renderBuild();
     }
@@ -617,16 +688,6 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     return { ...draft, name: title.value.trim() || draft.name };
   }
 
-  async function reviewMarkdown(draft) {
-    const response = await request("latex/markdown", { markdown: draft.markdown, images: draft.images });
-    const { tree, warnings } = await response.json();
-    validateLatexTree(tree);
-    get("convert-source").textContent = latexMain(tree).data;
-    get("convert-detail").textContent = ["Review the generated source before creating a separate LaTeX document.", ...warnings].join(" ");
-    if (await dialogChoice(get("convert-dialog")) !== "create") return null;
-    return { name: draft.name.slice(0, 149) + " (LaTeX)", latex: tree };
-  }
-
   async function exportFile(format, filename) {
     const owner = tab;
     if (!owner) return;
@@ -664,11 +725,21 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
   get("show-problems").onclick = () => { tab.latex.rawLog = false; renderBuild(); };
   get("show-log").onclick = () => { tab.latex.rawLog = true; renderBuild(); };
   get("engine-open").onclick = get("engine-more").onclick = openEngine;
+  enginePath.value = selectedEngine;
+  get("engine-test").disabled = get("engine-detect").disabled = fileMode;
+  if (fileMode) engineStatus.textContent = "Open MdFlow from the launcher to test a compiler";
+  document.getElementById("settings-dialog").addEventListener("preferences-category", event => {
+    if (event.detail === "latex" && !engineChecked && !engineAttempt && !fileMode) void testEngine(selectedEngine);
+  });
   get("engine-test").onclick = () => void testEngine(enginePath.value.trim(), true);
+  get("engine-detect").onclick = () => void testEngine("", true);
   get("engine-browse").hidden = !webview;
   get("engine-browse").onclick = () => webview?.postMessage({ type: "pick-tectonic" });
+  get("empty-locate").onclick = () => { openEngine(); get("engine-browse").click(); };
+  get("empty-edit").onclick = () => { setView("edit"); editor?.focus(); };
   webview?.addEventListener("message", event => {
-    if (event.data?.type === "picked-tectonic" && get("engine-dialog").open && typeof event.data.path === "string") {
+    if (event.data?.type === "picked-tectonic" && document.getElementById("settings-dialog").open &&
+        !document.getElementById("preferences-latex").hidden && typeof event.data.path === "string") {
       enginePath.value = event.data.path;
       void testEngine(event.data.path, true);
     }
@@ -694,11 +765,12 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
     if (await saveVersion("LaTeX recovery version")) report("Recovery version saved.");
   };
   get("starter").replaceChildren(...Object.entries(latexTemplates).map(([key, value]) => option(value.name, key)));
-  function aiSelection() {
+  function aiSelection(range) {
     if (!editor) return null;
     const owner = editor;
     const { doc, selection } = editor.state;
-    const { from, to } = selection.main;
+    const { from, to } = range || selection.main;
+    if (from < 0 || to > doc.length || from > to) return null;
     const file = currentFile();
     const line = doc.lineAt(from);
     const before = doc.sliceString(0, line.from).replace(/(^|[^\\])%[^\n]*/gmu, "$1");
@@ -724,10 +796,14 @@ export function setupLatexStudio({ request, report, mark, flush, persistent, sch
       } };
   }
 
-  return { attach, detach, capture, createDraft, importFile, exportFile, reviewMarkdown, compile, position, updateDirtyFiles,
+  return { attach, detach, capture, createDraft, importFile, exportFile, compile, position, updateDirtyFiles, openFile,
+    integrationPDF(revision) {
+      const result = tab?.latex.result;
+      return result && !isStale() && result.revision === revision ? result.pdf : null;
+    },
     aiSelection, aiFile: () => editor ? { label: currentFile().path, text: editor.state.doc.toString() } : null,
     building: id => Boolean(build && (!id || build.tab.id === id)), focus() {
       if (tab && frame.dataset.view === "preview") setView("edit");
-      (editor || get("files-toggle")).focus();
+      (frame.dataset.view === "visual" ? visualMount : editor || get("files-toggle")).focus();
     } };
 }

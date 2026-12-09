@@ -2,6 +2,7 @@ import base64
 import importlib.util
 import io
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
     spec = importlib.util.spec_from_file_location("mdflow_conversion_test_app", APP_DIR / "app.py")
     application = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(application)
-    from export_options import collect_images
+    from export_options import collect_images, render_pdf
 
 WORD_MAIN_TYPE = application.WORD_MAIN_TYPE
 check_word_package = application.check_word_package
@@ -45,6 +46,21 @@ A=\begin{bmatrix}1&2\\\3&4\end{bmatrix}
 
 [^method]: Calculated from the original measurements.
 """
+
+
+class PdfBrowserTests(unittest.TestCase):
+    def test_pdf_uses_another_browser_if_the_first_cannot_launch(self):
+        def run(args, **_):
+            if args[0] == "primary":
+                raise subprocess.CalledProcessError(1, args)
+            target = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--print-to-pdf="))
+            Path(target).write_bytes(b"%PDF-1.7")
+
+        with patch("export_options.pdf_browsers", return_value=iter(["primary", "fallback"])), patch(
+            "export_options.subprocess.run", side_effect=run
+        ) as launch:
+            self.assertEqual(render_pdf(b"<p>QA</p>", "primary"), b"%PDF-1.7")
+            self.assertEqual([call.args[0][0] for call in launch.call_args_list], ["primary", "fallback"])
 
 
 @unittest.skipUnless(PANDOC, "Pandoc is required for conversion fixtures")

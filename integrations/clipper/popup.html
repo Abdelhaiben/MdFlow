@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MdFlow Web Clipper</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<svg class="symbols" aria-hidden="true">
+  <symbol id="selection-icon" viewBox="0 0 24 24"><path d="M8 5H5v4m11-4h3v4M5 15v4h3m11-4v4h-3M9 10h6m-6 4h4"/></symbol>
+  <symbol id="block-icon" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M8 14h5"/></symbol>
+  <symbol id="arrow-icon" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+  <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/></symbol>
+  <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M5 17v3h14v-3"/></symbol>
+  <symbol id="warning-icon" viewBox="0 0 24 24"><path d="m12 4 9 15H3L12 4Zm0 5v4m0 3v.1"/></symbol>
+</svg>
+<main class="clipper">
+  <header class="clipper-header">
+    <img src="icon.svg" alt="" width="30" height="30">
+    <h1>Web Clipper</h1>
+    <span class="connection" id="connection-state" data-state="checking">
+      <span id="connection" role="status">Checking connection…</span>
+    </span>
+    <div id="connection-help" class="connection-help" hidden>
+      <p id="connection-detail"></p>
+      <button type="button" class="text-button" id="recheck">Retry connection</button>
+    </div>
+  </header>
+
+  <div class="capture-body" id="capture-body" role="region" aria-label="Capture workspace" tabindex="0">
+    <div class="capture-actions" aria-label="Capture from the current tab" role="group">
+      <button type="button" id="selection"><svg class="icon" aria-hidden="true"><use href="#selection-icon"/></svg>Use selected text</button>
+      <button type="button" id="pick"><svg class="icon" aria-hidden="true"><use href="#block-icon"/></svg>Pick a block</button>
+    </div>
+    <p id="status" class="status" role="status"></p>
+    <div id="empty" class="empty">
+      <svg class="icon" aria-hidden="true"><use href="#selection-icon"/></svg>
+      <h2>Capture from this page</h2>
+      <p>Use text you’ve selected, or pick a section directly on the page.</p>
+    </div>
+    <section id="draft" hidden aria-label="Captured content">
+      <label class="title-field" for="name">Title</label>
+      <input id="name" maxlength="150" autocomplete="off" aria-describedby="status">
+      <div class="preview-heading">
+        <h2 id="preview-heading">Preview</h2>
+        <button type="button" class="text-button" id="edit-source" aria-controls="source-editor" aria-expanded="false">Edit Markdown</button>
+      </div>
+      <article id="rendered" class="rendered" aria-labelledby="preview-heading"></article>
+      <div id="source-editor" hidden>
+        <label class="visually-hidden" for="text">Markdown source</label>
+        <textarea id="text" rows="7" maxlength="60000" spellcheck="false" aria-describedby="status"></textarea>
+      </div>
+      <div class="capture-source">
+        <label class="include"><input id="source" type="checkbox" checked><span id="source-label">Include source</span></label>
+        <time id="captured-at"></time>
+      </div>
+      <div id="warning-box" class="capture-warning" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#warning-icon"/></svg>
+        <p id="warnings"></p>
+      </div>
+    </section>
+  </div>
+
+  <footer class="capture-footer" id="capture-footer" hidden>
+    <div class="file-actions">
+      <button type="button" id="copy" title="Copy Markdown"><svg class="icon" aria-hidden="true"><use href="#copy-icon"/></svg><span>Copy</span></button>
+      <button type="button" id="download" title="Download Markdown"><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg><span>Download</span></button>
+    </div>
+    <button type="button" id="send" class="primary"><span>Send for review</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></button>
+    <button type="button" id="receipt" class="text-button" hidden>Check review status</button>
+  </footer>
+</main>
+<script src="popup.bundle.js"></script>
+</body>
+</html>

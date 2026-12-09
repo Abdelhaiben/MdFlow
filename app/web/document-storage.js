@@ -5,6 +5,9 @@ import {
   validateAsset, validateDocument,
 } from "./document-model.js";
 import { validateLatexTree } from "./latex-model.js";
+import { contentFingerprint, legacyWordSignature, restrictFamily, setBaseline, sha256, validateFamily } from "./bridge-family.js";
+import { validateStudioResource, validateStudioTemplate } from "./template-studio-model.js";
+import { validWordOriginal } from "./word-original.js";
 
 const documents = "documents";
 const listing = "document-list";
@@ -22,6 +25,11 @@ const sessionKey = "workspace-session";
 const usageKey = "assetBytes";
 const projectKey = "projects-v1";
 const projectTemplatesKey = "project-templates-v1";
+const familyKey = id => "bridge-family:" + id;
+const familyLookup = id => "bridge-document:" + id;
+const studioKey = "template-studio-v1";
+const studioResource = id => "template-package:" + id;
+const wordOriginalKey = id => "word-original:" + id;
 
 async function projectCatalog(store) {
   const catalog = await result(store(state).get(projectKey));
@@ -100,7 +108,7 @@ export function normalizeSession(value) {
     const view = Object.fromEntries(offsets.filter(key => Number.isSafeInteger(source[key]) && source[key] >= 0)
       .map(key => [key, Math.min(64 * 1024 * 1024, source[key])]));
     if (source.pane === 0 || source.pane === 1) view.pane = source.pane;
-    if (["edit", "split", "preview"].includes(source.mode)) view.mode = source.mode;
+    if (["edit", "split", "preview", "visual"].includes(source.mode)) view.mode = source.mode;
     if (typeof source.paged === "boolean") view.paged = source.paged;
     if (typeof source.latexFile === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(source.latexFile)) view.latexFile = source.latexFile;
     if (typeof source.latexOutline === "boolean") view.latexOutline = source.latexOutline;
@@ -236,6 +244,230 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       updatedAt: Math.max(found?.updatedAt ?? 0, prepared.document.updatedAt) } };
   }
 
+  async function familyFor(store, id) {
+    const kv = store(state);
+    const familyId = await result(kv.get(familyLookup(id)));
+    return familyId ? validateFamily(await result(kv.get(familyKey(familyId)))) : null;
+  }
+
+  async function refreshFamilyContent(store, id, fingerprint) {
+    const family = await familyFor(store, id);
+    if (!family) return;
+    const member = family.members.find(row => row.id === id);
+    if (member.fingerprint === fingerprint) return;
+    member.fingerprint = fingerprint;
+    family.updatedAt = Math.max(Date.now(), family.updatedAt);
+    await result(store(state).put(family, familyKey(family.id)));
+  }
+
+  async function detachMember(store, id) {
+    const family = await familyFor(store, id);
+    if (!family) return false;
+    const next = restrictFamily(family, new Set(family.members.map(row => row.id).filter(member => member !== id)));
+    const kv = store(state);
+    await result(kv.delete(familyLookup(id)));
+    if (next.members.length) {
+      next.updatedAt = Math.max(Date.now(), next.updatedAt);
+      await result(kv.put(next, familyKey(family.id)));
+    } else await result(kv.delete(familyKey(family.id)));
+    return true;
+  }
+
+  async function expectedDocument(store, expected) {
+    const record = await result(store(documents).get(documentId(expected.id)));
+    if (!record || record.revision !== expected.revision) throw conflict();
+    return validateDocument(record);
+  }
+
+  function newFamily(source, fingerprint, id) {
+    const now = Date.now();
+    return { version: 1, id, name: source.name, createdAt: now, updatedAt: now, baselines: [],
+      members: [{ id: source.id, kind: source.kind, fingerprint }] };
+  }
+
+  async function writeFamily(store, family) {
+    validateFamily(family);
+    const kv = store(state);
+    await result(kv.put(family, familyKey(family.id)));
+    for (const member of family.members) await result(kv.put(family.id, familyLookup(member.id)));
+  }
+
+  async function bridgeReview(source, target, kind, draft, { independent = false, guard } = {}) {
+    requirePersistence();
+    if (!source || target?.id === source.id) throw conflict();
+    const current = await read(source.id);
+    if (!current || current.revision !== source.revision || current.kind === kind) throw conflict();
+    const sourceHash = await contentFingerprint(current);
+    const prepared = await prepareDocument(kind, draft, target?.id ?? crypto.randomUUID());
+    const fingerprint = await contentFingerprint(prepared.document);
+    const familyId = crypto.randomUUID();
+    const checkpointId = target ? crypto.randomUUID() : null;
+    guard?.();
+    return change(async store => {
+      await expectedDocument(store, source);
+      const family = await familyFor(store, source.id) ?? newFamily(current, sourceHash, familyId);
+      const existing = family.members.find(member => member.kind === kind);
+      if (!independent && (target ? existing?.id !== target.id : existing)) throw conflict();
+      const { previous, next } = await nextRecord(store, prepared, target?.revision ?? 0);
+      guard?.();
+      if (previous) {
+        next.settings = previous.settings;
+        next.details = { ...previous.details, dirty: true };
+        await appendSnapshots(store, [{
+          entry: { id: checkpointId, date: Date.now(), reason: "Before updating from a linked document" },
+          prepared: { document: previous, assets: new Map() },
+        }]);
+      } else {
+        const catalog = await projectCatalog(store);
+        const projectId = catalog.assignments[source.id];
+        if (projectId) {
+          setAssignment(catalog, next.id, projectId);
+          await result(store(state).put(catalog, projectKey));
+        }
+      }
+      await writeDocument(store, next);
+      await pruneAssets(store, new Set(previous?.assetIds));
+      await insertAssets(store, prepared.assets);
+      if (!independent) {
+        const member = existing ?? { id: next.id, kind };
+        member.fingerprint = fingerprint;
+        if (!existing) family.members.push(member);
+        const sourceMember = family.members.find(row => row.id === source.id);
+        sourceMember.fingerprint = sourceHash;
+        setBaseline(family, sourceMember, member);
+        family.updatedAt = Math.max(Date.now(), family.updatedAt);
+        await writeFamily(store, family);
+      }
+      guard?.();
+      return next;
+    });
+  }
+
+  async function legacyOrigin(sourceId) {
+    const data = await transact([documents, assets, legacy, state], "readonly", async store => {
+      const source = await result(store(documents).get(documentId(sourceId)));
+      if (source?.kind !== "markdown") return null;
+      const profiles = { ...(await result(store(state).get(projectTemplatesKey))), ...(await result(store(legacy).get("templates"))) };
+      return { source, assets: await collectAssets(store, [source]), profile: Object.hasOwn(profiles, source.settings.template) ? profiles[source.settings.template] : null };
+    });
+    if (!data) return null;
+    const { draft, missingAssets } = await resolveDocument(data.source, data.assets);
+    if (missingAssets.length) return null;
+    return { source: data.source, hash: await sha256(legacyWordSignature(draft, data.profile)) };
+  }
+
+  async function linkLegacy(sourceId, wordId) {
+    const [origin, word] = await Promise.all([legacyOrigin(sourceId), read(wordId)]);
+    const source = origin?.source;
+    if (source?.kind !== "markdown" || word?.kind !== "word" || word.details.sourceDocument !== sourceId ||
+        word.details.source !== origin.hash) throw dataError("The saved Word conversion provenance could not be verified.");
+    const [sourceHash, wordHash] = await Promise.all([contentFingerprint(source), contentFingerprint(word)]);
+    const familyId = crypto.randomUUID();
+    return change(async store => {
+      await expectedDocument(store, source);
+      await expectedDocument(store, word);
+      const family = await familyFor(store, sourceId) ?? newFamily(source, sourceHash, familyId);
+      if (family.members.some(member => member.kind === "word") || await familyFor(store, wordId)) throw conflict();
+      family.members.push({ id: wordId, kind: "word", fingerprint: wordHash });
+      family.updatedAt = Math.max(Date.now(), family.updatedAt);
+      // The legacy record proves the origin, but cannot prove the Word copy is still unchanged.
+      await writeFamily(store, family);
+      return family;
+    });
+  }
+
+  async function acknowledgeFamily(source, target, guard) {
+    return change(async store => {
+      await expectedDocument(store, source);
+      await expectedDocument(store, target);
+      const family = await familyFor(store, source.id);
+      const first = family?.members.find(row => row.id === source.id);
+      const second = family?.members.find(row => row.id === target.id);
+      if (!first || !second) throw conflict();
+      guard();
+      setBaseline(family, first, second);
+      family.updatedAt = Math.max(Date.now(), family.updatedAt);
+      await writeFamily(store, family);
+      guard();
+      return family;
+    });
+  }
+
+  async function studioEntries(kv) {
+    return (await result(kv.get(studioKey))) ?? [];
+  }
+
+  async function listStudioTemplates(projectId) {
+    return transact([legacy, state], "readonly", async store => {
+      const personal = await studioEntries(store(legacy));
+      const scoped = projectId && canPersist() ? await studioEntries(store(state)) : [];
+      return [...scoped.filter(item => item.projectId === projectId), ...personal].filter(item => item.listed !== false).map(validateStudioTemplate);
+    });
+  }
+
+  async function readStudioTemplate(id) {
+    documentId(id);
+    return transact([legacy, state], "readonly", async store => {
+      for (const key of canPersist() ? [legacy, state] : [legacy]) {
+        const kv = store(key);
+        const template = (await studioEntries(kv)).find(item => item.id === id);
+        if (template) return { template: validateStudioTemplate(template),
+          resource: validateStudioResource(await result(kv.get(studioResource(id))), template.kind) };
+      }
+      return null;
+    });
+  }
+
+  async function saveStudioTemplate(template, resource = null, expected = null) {
+    validateStudioTemplate(template);
+    if (resource && (await sha256(await validateStudioResource(resource, template.kind).original.arrayBuffer())) !== template.sourceFingerprint) {
+      throw dataError("The template package failed its checksum.");
+    }
+    return transact([legacy, state], "readwrite", async store => {
+      const project = template.projectId;
+      if (project || template.documentOwned) requirePersistence();
+      if (project) ownedProject(await projectCatalog(store), project);
+      const kv = store(project || template.documentOwned ? state : legacy);
+      const rows = await studioEntries(kv);
+      const index = rows.findIndex(item => item.id === template.id);
+      const previous = rows[index];
+      if ((previous?.updatedAt ?? null) !== expected || !previous && !resource ||
+          previous && (resource || previous.kind !== template.kind || previous.sourceFingerprint !== template.sourceFingerprint)) throw conflict();
+      if (index < 0 && rows.length >= 200) throw dataError("This template library is full.");
+      if (template.default) {
+        for (const row of rows) if (row.projectId === project && row.kind === template.kind && row.default) {
+          row.default = false;
+          row.updatedAt = Math.max(row.updatedAt + 1, Date.now());
+        }
+      }
+      const saved = { ...template, updatedAt: Math.max(Date.now(), template.createdAt, (previous?.updatedAt ?? 0) + 1) };
+      if (index < 0) rows.push(saved);
+      else rows[index] = saved;
+      if (resource) await result(kv.add(resource, studioResource(template.id)));
+      await result(kv.put(rows, studioKey));
+      return saved;
+    });
+  }
+
+  async function applyStudioSettings(id, kind, draft, revision, guard) {
+    const prepared = await prepareDocument(kind, draft, documentId(id));
+    const fingerprint = await contentFingerprint(prepared.document);
+    const checkpointId = crypto.randomUUID();
+    return change(async store => {
+      const { previous, next } = await nextRecord(store, prepared, revision);
+      guard();
+      if (!previous) throw conflict();
+      await appendSnapshots(store, [{ entry: { id: checkpointId, date: Date.now(), reason: "Before applying a template" },
+        prepared: { document: previous, assets: new Map() } }]);
+      await writeDocument(store, next);
+      await pruneAssets(store, new Set(previous.assetIds));
+      await insertAssets(store, prepared.assets);
+      await refreshFamilyContent(store, id, fingerprint);
+      guard();
+      return next;
+    });
+  }
+
   async function savedAssets(document, store) {
     const [found, records] = await Promise.all([
       result(store(documents).get(document.id)), collectAssets(store, [document]),
@@ -342,23 +574,41 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     return save(id, kind, draft, revision);
   }
 
-  async function save(id, kind, draft, revision, favorite = false, projectId = null) {
+  async function save(id, kind, draft, revision, favorite = false, projectId = null, guard = null, wordOriginal = null,
+    replaceWordOriginal = false) {
     requirePersistence();
     if (!Number.isSafeInteger(revision) || revision < 0) throw conflict();
+    if ((wordOriginal || replaceWordOriginal) && (kind !== "word" || !validWordOriginal(wordOriginal))) {
+      throw dataError("The original Word file could not be saved.");
+    }
     const prepared = await prepareDocument(kind, draft, documentId(id));
+    const fingerprint = await contentFingerprint(prepared.document);
+    guard?.();
     prepared.document.favorite = favorite === true;
     return change(async store => {
       const { previous, next } = await nextRecord(store, prepared, revision);
+      guard?.();
       if (!previous && projectId) {
         const catalog = await projectCatalog(store);
+        guard?.();
         if (catalog.projects.some(project => project.id === projectId)) {
           setAssignment(catalog, id, projectId);
           await result(store(state).put(catalog, projectKey));
-        }
+        } else if (guard) throw conflict();
       }
+      guard?.();
       await writeDocument(store, next);
       await pruneAssets(store, new Set(previous?.assetIds));
       await insertAssets(store, prepared.assets);
+      await refreshFamilyContent(store, id, fingerprint);
+      if (wordOriginal) {
+        const kv = store(state);
+        const key = wordOriginalKey(id);
+        if (replaceWordOriginal) {
+          if (await result(kv.getKey(key)) === undefined) throw conflict();
+          await result(kv.put(wordOriginal, key));
+        } else if (await result(kv.getKey(key)) === undefined) await result(kv.add(wordOriginal, key));
+      }
       return next;
     });
   }
@@ -395,35 +645,42 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     });
   }
 
-  async function remove(id, revision) {
+  async function removeDocuments(entries, requireAll = true) {
     return change(async store => {
-      const current = await result(store(documents).get(documentId(id)));
-      if (!current) return false;
-      if (current.revision !== revision) throw conflict();
-      await result(store(documents).delete(id));
-      await result(store(listing).delete(id));
+      const records = await Promise.all(entries.map(({ id }) => result(store(documents).get(documentId(id)))));
+      if (records.some((record, i) => record ? record.revision !== entries[i].revision : requireAll)) throw conflict();
       const catalog = await projectCatalog(store);
-      if (Object.hasOwn(catalog.assignments, id)) {
-        setAssignment(catalog, id, null);
-        await result(store(state).put(catalog, projectKey));
+      const affectedAssets = new Set();
+      for (const record of records.filter(Boolean)) {
+        await detachMember(store, record.id);
+        await result(store(documents).delete(record.id));
+        await result(store(listing).delete(record.id));
+        if (record.kind === "word") await result(store(state).delete(wordOriginalKey(record.id)));
+        delete catalog.assignments[record.id];
+        for (const asset of validateDocument(record).assetIds) affectedAssets.add(asset);
       }
-      await pruneAssets(store, new Set(validateDocument(current).assetIds));
+      if (!records.some(Boolean)) return false;
+      await result(store(state).put(catalog, projectKey));
+      await pruneAssets(store, affectedAssets);
       return true;
     });
   }
+
+  const remove = (id, revision) => removeDocuments([{ id, revision }], false);
 
   async function saveAsset(id, filename, uri, revision) {
     requirePersistence();
     if (typeof filename !== "string" || !filename || filename.length > 8192) throw dataError("Invalid image filename.");
     const asset = await prepareImage(uri, filename);
+    const current = await read(id);
+    if (!current || current.revision !== revision) throw conflict();
+    const references = new Map(current.references);
+    references.set(filename, asset.id);
+    const next = { ...current, references: [...references], assetIds: [...new Set(references.values())],
+      revision: revision + 1, updatedAt: Math.max(Date.now(), current.updatedAt) };
+    const fingerprint = await contentFingerprint(next);
     return change(async store => {
-      const current = await result(store(documents).get(documentId(id)));
-      if (!current || current.revision !== revision) throw conflict();
-      validateDocument(current);
-      const references = new Map(current.references);
-      references.set(filename, asset.id);
-      const next = { ...current, references: [...references], assetIds: [...new Set(references.values())],
-        revision: revision + 1, updatedAt: Math.max(Date.now(), current.updatedAt) };
+      await expectedDocument(store, current);
       await writeDocument(store, next);
       await pruneAssets(store, new Set(current.assetIds));
       const attached = await collectAssets(store, [next]);
@@ -431,6 +688,7 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const bytes = [...attached].reduce((total, [id, item]) => total + (item ? validateAsset(item, id).size : 0), 0);
       if (bytes > assetLimit) throw new DOMException("The document exceeds the local image storage limit.", "QuotaExceededError");
       await insertAssets(store, new Map([[asset.id, asset]]));
+      await refreshFamilyContent(store, id, fingerprint);
       return next;
     });
   }
@@ -496,7 +754,8 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     for (const kind of kinds) {
       if (!changes[kind]) continue;
       const { draft, revision } = changes[kind];
-      prepared.push({ kind, revision, ...(await prepareDocument(kind, draft, workspaceIds[kind])) });
+      const item = await prepareDocument(kind, draft, workspaceIds[kind]);
+      prepared.push({ kind, revision, ...item, fingerprint: await contentFingerprint(item.document) });
     }
     return change(async store => {
       const revisions = {};
@@ -507,6 +766,7 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
         for (const id of previous?.assetIds ?? []) candidates.add(id);
         addPreparedAssets(additions, item);
         revisions[item.kind] = (await writeDocument(store, next)).revision;
+        await refreshFamilyContent(store, next.id, item.fingerprint);
       }
       await result(store(state).put(workspaceName(workspace), workspaceKey));
       await pruneAssets(store, candidates);
@@ -552,20 +812,39 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
     });
   }
 
-  function deleteProject(id) {
+  function deleteProjects(entries) {
     return changeProjects(catalog => {
-      ownedProject(catalog, id);
-      catalog.projects = catalog.projects.filter(project => project.id !== id);
+      const ids = new Set(entries.map(({ id, name }) => {
+        const project = ownedProject(catalog, id);
+        if (name != null && name !== project.name) throw conflict();
+        return id;
+      }));
+      catalog.projects = catalog.projects.filter(project => !ids.has(project.id));
       for (const [document, project] of Object.entries(catalog.assignments)) {
-        if (project === id) delete catalog.assignments[document];
+        if (ids.has(project)) delete catalog.assignments[document];
       }
-      for (const preset of catalog.presets) if (preset.projectId === id) preset.projectId = null;
+      for (const preset of catalog.presets) if (ids.has(preset.projectId)) preset.projectId = null;
     });
   }
 
-  function moveToProject(id, projectId) {
+  const deleteProject = id => deleteProjects([{ id }]);
+
+  function moveDocuments(entries, projectId) {
     return changeProjects(async (catalog, store) => {
-      if (!await result(store(documents).getKey(documentId(id)))) throw dataError("Save the document before moving it.");
+      const records = await Promise.all(entries.map(({ id }) => result(store(documents).get(documentId(id)))));
+      if (records.some((record, i) => !record || record.revision !== entries[i].revision ||
+          (catalog.assignments[record.id] ?? null) !== entries[i].projectId)) throw conflict();
+      for (const record of records) setAssignment(catalog, record.id, projectId);
+    });
+  }
+
+  function moveToProject(id, projectId, expected = null) {
+    return changeProjects(async (catalog, store) => {
+      const row = await result(store(documents).get(documentId(id)));
+      if (!row) throw dataError("Save the document before moving it.");
+      if (expected && (row.revision !== expected.revision || (catalog.assignments[id] ?? null) !== expected.projectId))
+        throw new DOMException("The document or its project changed.", "ConflictError");
+      expected?.guard();
       setAssignment(catalog, id, projectId);
     });
   }
@@ -605,12 +884,36 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const presets = catalog.presets.filter(preset => preset.projectId === id || preset.id === project.defaultPreset);
       const templates = { ...(await result(store(state).get(projectTemplatesKey))), ...(await result(store(legacy).get("templates"))) };
       const references = new Set([...records.map(row => row.settings.template), ...presets.map(preset => preset.template)]);
-      return { project, documents: records, presets, assets: files, templates: Object.fromEntries(
+      const ids = new Set(records.map(row => row.id));
+      const families = new Map();
+      for (const row of records) {
+        const family = await familyFor(store, row.id);
+        if (family && !families.has(family.id)) {
+          const included = restrictFamily(family, ids);
+          if (included.members.length !== family.members.length) included.name = row.name;
+          families.set(family.id, included);
+        }
+      }
+      const selected = new Set(records.map(row => row.settings.studioTemplate).filter(Boolean));
+      const studioTemplates = [];
+      for (const key of [legacy, state]) {
+        const kv = store(key);
+        for (const template of await studioEntries(kv)) {
+          const scoped = template.projectId === id;
+          if (selected.has(template.id) || scoped && template.listed !== false) {
+            const resource = validateStudioResource(await result(kv.get(studioResource(template.id))), template.kind);
+            studioTemplates.push({ template: { ...template, projectId: scoped ? id : null, default: scoped && template.default === true }, resource });
+            selected.delete(template.id);
+          }
+        }
+      }
+      if (selected.size) throw dataError("A document's template package is unavailable.");
+      return { project, documents: records, presets, assets: files, families: [...families.values()], studioTemplates, templates: Object.fromEntries(
         [...references].filter(key => Object.hasOwn(templates, key)).map(key => [key, templates[key]])) };
     });
   }
 
-  function importProject(archive, files) {
+  async function importProject(archive, files) {
     const incoming = validateProject(archive.project);
     const newIds = new Map(archive.documents.map(row => [documentId(row.id), crypto.randomUUID()]));
     const presetIds = new Map(archive.presets.map(row => [documentId(row.id), crypto.randomUUID()]));
@@ -618,6 +921,15 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       if (!customTemplate.test(id)) throw dataError("Invalid archive template.");
       return [id, "custom-" + crypto.randomUUID()];
     }));
+    const studioPackages = archive.studioTemplates ?? [];
+    const studioIds = new Map();
+    for (const { template, resource } of studioPackages) {
+      validateStudioTemplate(template);
+      if (studioIds.has(template.id) || await sha256(await validateStudioResource(resource, template.kind).original.arrayBuffer()) !== template.sourceFingerprint) {
+        throw dataError("Invalid archive template package.");
+      }
+      studioIds.set(template.id, crypto.randomUUID());
+    }
     if (newIds.size !== archive.documents.length || presetIds.size !== archive.presets.length ||
         incoming.defaultPreset && !presetIds.has(incoming.defaultPreset)) throw dataError("Invalid archive identifiers.");
     function templateFor(id) {
@@ -635,11 +947,30 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const content = row.kind === "latex"
         ? JSON.stringify({ ...validateLatexTree(JSON.parse(row.content)), imported: true })
         : row.content;
+      const studioTemplate = studioIds.get(row.settings.studioTemplate);
+      if (row.settings.studioTemplate && !studioTemplate) throw dataError("A referenced template package is missing.");
       return { id: newIds.get(row.id), schema: documentSchemaFor(row.kind), kind: row.kind, name: row.name,
         createdAt: row.createdAt, updatedAt: row.updatedAt, revision: 1, favorite: row.favorite === true,
-        content, settings: { ...row.settings, template: templateFor(row.settings.template) },
+        content, settings: { ...row.settings, template: templateFor(row.settings.template), ...(studioTemplate ? { studioTemplate } : {}) },
         details, references: row.references, assetIds: row.assetIds };
     });
+    const originalRecords = new Map(archive.documents.map(row => [row.id, row]));
+    const mappedRecords = new Map(copies.map(row => [row.id, row]));
+    const importedMembers = new Set(), familyIds = new Set(), families = [];
+    for (const family of archive.families ?? []) {
+      validateFamily(family, originalRecords);
+      if (familyIds.has(family.id)) throw dataError("Duplicate archive family identifier.");
+      familyIds.add(family.id);
+      const members = await Promise.all(family.members.map(async member => {
+        if (importedMembers.has(member.id)) throw dataError("A document occurs in multiple archive families.");
+        importedMembers.add(member.id);
+        const id = newIds.get(member.id);
+        return { id, kind: member.kind, fingerprint: await contentFingerprint(mappedRecords.get(id)) };
+      }));
+      families.push({ ...family, id: crypto.randomUUID(), members, baselines: family.baselines.map(pair => ({
+        ...pair, source: newIds.get(pair.source), target: newIds.get(pair.target),
+      })) });
+    }
     return changeProjects(async (catalog, store) => {
       const project = { id: crypto.randomUUID(), name: uniqueProjectName(incoming.name, catalog.projects),
         defaultPreset: presetIds.get(incoming.defaultPreset) || null };
@@ -651,17 +982,35 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const templates = (await result(store(state).get(projectTemplatesKey))) || {};
       for (const [source, id] of templateIds) templates[id] = archive.templates[source];
       await result(store(state).put(templates, projectTemplatesKey));
+      if (studioPackages.length) {
+        const rows = await studioEntries(store(state));
+        for (const { template, resource } of studioPackages) {
+          const id = studioIds.get(template.id);
+          rows.push({ ...template, id, projectId: project.id });
+          await result(store(state).add(resource, studioResource(id)));
+        }
+        await result(store(state).put(rows, studioKey));
+      }
       await insertAssets(store, files);
       for (const row of copies) {
         await writeDocument(store, row);
         setAssignment(catalog, row.id, project.id);
       }
+      for (const family of families) await writeFamily(store, family);
       return project;
     });
   }
 
   return {
-    createProject, updateProject, deleteProject, moveToProject, storePreset, deletePreset, readProject, importProject,
+    familyFor: id => canPersist() ? transact([state], "readonly", store => familyFor(store, documentId(id))) : Promise.resolve(null),
+    bridgeReview, linkLegacy, legacyOrigin, acknowledgeFamily,
+    listStudioTemplates, readStudioTemplate, saveStudioTemplate, applyStudioSettings,
+    detachRepresentation: (id, revision) => change(async store => {
+      await expectedDocument(store, { id, revision });
+      return detachMember(store, id);
+    }),
+    createProject, updateProject, deleteProject, deleteProjects, moveToProject, moveDocuments, removeDocuments,
+    storePreset, deletePreset, readProject, importProject,
     listProjects: () => transact([state], "readonly", projectCatalog),
     projectTemplates: () => canPersist() ? transact([state], "readonly", store => result(store(state).get(projectTemplatesKey))) : Promise.resolve({}),
     create, read, update, save, rename, duplicate, remove, saveAsset, storeVersions, readVersions, migrate, loadWorkspace, saveWorkspace, purge,
@@ -691,10 +1040,13 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const asset = await result(store(assets).get(id));
       return asset ? validateAsset(asset, id) : null;
     }),
-    resolve: id => transact([documents, assets], "readonly", async store => {
+    resolve: id => transact([documents, assets, state], "readonly", async store => {
       const document = await result(store(documents).get(documentId(id)));
-      return document ? { document, assets: await collectAssets(store, [document]) } : null;
-    }).then(async value => value && { ...(await resolveDocument(value.document, value.assets)), metadata: metadata(value.document) }),
+      if (!document) return null;
+      const original = document.kind === "word" ? await result(store(state).get(wordOriginalKey(id))) : null;
+      return { document, original, assets: await collectAssets(store, [document]) };
+    }).then(async value => value && { ...(await resolveDocument(value.document, value.assets)), metadata: metadata(value.document),
+      ...(validWordOriginal(value.original) ? { wordOriginal: value.original } : {}) }),
     migrationStatus: () => transact([state], "readonly", async store =>
       (await result(store(state).get(migrationKey))) ?? { version: migrationVersion, pending: true }),
   };

@@ -15,10 +15,10 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
   const loading = new Map();
   let order = [];
 
-  function remember(metadata, draft, { missingAssets = [], dirty = false } = {}) {
+  function remember(metadata, draft, { missingAssets = [], dirty = false, wordOriginal } = {}) {
     const existing = tabs.get(metadata.id);
     if (existing) return existing;
-    const tab = { ...metadata, draft, missingAssets, generation: dirty ? 1 : 0, savedGeneration: 0,
+    const tab = { ...metadata, draft, missingAssets, wordOriginal, generation: dirty ? 1 : 0, savedGeneration: 0,
       status: metadata.revision ? "saved" : "session", tail: Promise.resolve() };
     rows.set(tab.id, metadata);
     tabs.set(tab.id, tab);
@@ -46,7 +46,7 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
         return null;
       }
       if (!tab) return remember(value.metadata, value.draft, value);
-      Object.assign(tab, value.metadata, { draft: value.draft, missingAssets: value.missingAssets });
+      Object.assign(tab, value.metadata, { draft: value.draft, missingAssets: value.missingAssets, wordOriginal: value.wordOriginal });
       rows.set(id, value.metadata);
       return tab;
     }).finally(() => loading.delete(id));
@@ -61,7 +61,7 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
     tab.initialProject = options.projectId || null;
     tab.generation = Math.max(tab.generation, 1);
     tab.status = enabled() ? "saving" : "session";
-    schedule(tab);
+    if (!options.deferSave) schedule(tab);
     changed();
     return tab;
   }
@@ -91,7 +91,7 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
     return next;
   }
 
-  function flush(tab) {
+  function flush(tab, guard) {
     if (!tab) return Promise.resolve(true);
     clearTimeout(tab.timer);
     return serialize(tab, async () => {
@@ -102,10 +102,11 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
         if (tab.missingAssets.length) throw new DOMException("This document has unavailable images. Export a copy to keep your edits.", "DataError");
         const draft = capture(tab);
         let saved;
-        try { saved = await storage.save(tab.id, tab.kind, draft, tab.revision, tab.favorite, tab.initialProject); }
+        const input = [tab.id, tab.kind, draft, tab.revision, tab.favorite, tab.initialProject, guard, tab.wordOriginal];
+        try { saved = await storage.save(...input); }
         catch (error) {
           if (!enabled() || !retryable.has(error.name)) throw error;
-          saved = await storage.save(tab.id, tab.kind, draft, tab.revision, tab.favorite, tab.initialProject);
+          saved = await storage.save(...input);
         }
         rows.set(tab.id, { id: saved.id, kind: saved.kind, name: saved.name, revision: saved.revision,
           createdAt: saved.createdAt, updatedAt: saved.updatedAt, favorite: saved.favorite });
@@ -179,6 +180,30 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
     drop(id);
   }
 
+  async function removeMany(selection) {
+    const affected = selection.map(row => tabs.get(row.id));
+    for (const tab of affected) clearTimeout(tab?.timer);
+    try {
+      await Promise.all(affected.map(tab => tab?.tail));
+      if (selection.some(row => rows.get(row.id)?.revision !== row.revision)) {
+        throw new DOMException("A selected document changed. Review the selection again.", "ConflictError");
+      }
+      if (enabled() && !await flushAll(selection.map(row => row.id))) {
+        throw new Error("A selected document could not be saved. Resolve its save error before deleting.");
+      }
+      const saved = selection.map(({ id }) => rows.get(id)).filter(row => row?.revision);
+      if (saved.length) await storage.removeDocuments(saved);
+      for (const { id } of selection) {
+        rows.delete(id);
+        drop(id);
+      }
+      return affected;
+    } catch (error) {
+      for (const tab of affected) if (dirty(tab)) schedule(tab);
+      throw error;
+    }
+  }
+
   function forget() {
     for (const [id, row] of rows) if (row.revision && !tabs.has(id)) rows.delete(id);
     for (const [id, tab] of tabs) {
@@ -193,7 +218,19 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
   }
 
   return {
-    open, create, refresh, flush, flushAll, mark, dirty, drop, remove, modify, forget, schedule,
+    open, create, refresh, flush, flushAll, mark, dirty, drop, remove, removeMany, modify, forget, schedule,
+    adoptSaved(record, draft) {
+      const { id, kind, name, revision, favorite, createdAt, updatedAt } = record;
+      const metadata = { id, kind, name, revision, favorite, createdAt, updatedAt };
+      const tab = tabs.get(id);
+      if (!tab) return remember(metadata, draft);
+      clearTimeout(tab.timer);
+      Object.assign(tab, metadata, { draft, status: "saved", savedGeneration: tab.generation,
+        markdownState: null, wordState: null, latex: null, error: null, missingAssets: [] });
+      rows.set(id, metadata);
+      changed();
+      return tab;
+    },
     get: id => tabs.get(id), row: id => rows.get(id), order: () => [...order], rows: () => [...rows.values()],
     restore(ids) { for (const id of ids) if (rows.has(id)) remember(rows.get(id)); },
     recover(kind, draft) {

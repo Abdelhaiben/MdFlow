@@ -1,6 +1,7 @@
 import { createDocumentStorage, workspaceIds } from "../../app/web/document-storage.js";
 import { loadDrafts, loadHistory, loadTemplates, openTransaction } from "../../app/web/draft-storage.js";
 import { latexStarter } from "../../app/web/latex-templates.js";
+import { legacyWordSignature, sha256, syncStatus } from "../../app/web/bridge-family.js";
 
 const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
 const jpeg = "data:image/jpeg;base64,/9j/2Q==";
@@ -230,7 +231,36 @@ async function verifyProjects(storage) {
   await storage.deleteProject(second.id);
   equal((await storage.listProjects()).assignments, {}, "Deleting a project returns its members to the library");
   await storage.moveToProject(legacy.id, first.id);
-  checks.push("project membership, presets, atomic archive import, rollback and safe deletion");
+}
+
+async function verifyBulkActions(storage) {
+  const temporary = await storage.createProject("Temporary group");
+  const destination = await storage.createProject("Temporary destination");
+  const first = await storage.create("markdown", { name: "Temporary notes", markdown: "First draft" });
+  const second = await storage.create("word", { name: "Temporary report", html: "<p>Second draft</p>" });
+  await storage.moveToProject(first.id, temporary.id);
+  const expected = [{ ...first, projectId: temporary.id }, { ...second, projectId: null }];
+  const stale = [expected[0], { ...expected[1], revision: second.revision + 1 }];
+  await rejects(storage.moveDocuments(stale, destination.id), "ConflictError");
+  const assignments = (await storage.listProjects()).assignments;
+  equal(assignments[first.id], temporary.id, "A stale entry must roll back the entire move");
+  assert(!Object.hasOwn(assignments, second.id), "A rejected move must leave unassigned entries unchanged");
+  await storage.moveDocuments(expected, destination.id);
+  equal(await storage.read(first.id), first, "Batch moves keep the saved document revision and content");
+  await rejects(storage.deleteProjects([temporary, { ...destination, name: "Stale title" }]), "ConflictError");
+  assert((await storage.listProjects()).projects.some(project => project.id === temporary.id), "A changed project must roll back the entire removal");
+  await storage.deleteProjects([temporary, destination]);
+  assert(!Object.hasOwn((await storage.listProjects()).assignments, first.id), "Bulk project removal unassigns documents");
+  equal(await storage.read(second.id), second, "Bulk project removal keeps member documents intact");
+  await rejects(storage.removeDocuments(stale), "ConflictError");
+  equal(await storage.read(first.id), first, "A stale entry must roll back the entire draft deletion");
+  await storage.removeDocuments(expected);
+  assert(!await storage.read(first.id) && !await storage.read(second.id), "A valid deletion removes all selected drafts");
+  const project = (await storage.listProjects()).projects[0];
+  const original = { version: 1, name: "original.docx", file: new Blob(["original package"]), baseline: "a".repeat(64) };
+  await storage.save("original-page-fixture", "word", { html: "<p>Original</p>", imported: true }, 0, false, project.id, null, original);
+  assert(!(await storage.readProject(project.id)).documents.some(row => Object.hasOwn(row, "wordOriginal")), "Project archives exclude original package bytes.");
+  checks.push("project membership, presets, atomic archive import, rollback, bulk actions, and original Word attachment scope");
 }
 
 async function verifyReload(storage) {
@@ -250,8 +280,41 @@ async function verifyReload(storage) {
     if (!closed) { closed = true; this.close(); }
     return transaction.apply(this, arguments);
   };
-  try { equal((await storage.list()).length, 2, "An unexpectedly closed connection must reopen"); }
+  try { equal((await storage.list()).length, 3, "An unexpectedly closed connection must reopen"); }
   finally { IDBDatabase.prototype.transaction = transaction; }
+
+  const originalId = "original-page-fixture";
+  let fixture = await storage.resolve(originalId);
+  equal(await fixture.wordOriginal.file.text(), "original package", "Original Word bytes survive a fresh page");
+  let version = await storage.update(originalId, "word", { ...fixture.draft, html: "<p>Edited</p>" }, fixture.metadata.revision);
+  fixture = await storage.resolve(originalId);
+  equal(fixture.wordOriginal.baseline, "a".repeat(64), "Edits preserve the original Word baseline");
+  const native = { ...fixture.wordOriginal, edited: new Blob(["edited package"]), baseline: "b".repeat(64) };
+  const nativeDraft = { ...fixture.draft, html: "<p>Native edit</p>" };
+  await rejects(storage.save(originalId, "word", nativeDraft, version.revision - 1, false, null, null, native, true), "ConflictError");
+  assert(!(await storage.resolve(originalId)).wordOriginal.edited, "A stale native edit leaves both sources unchanged");
+  version = await storage.save(originalId, "word", nativeDraft, version.revision, false, null, null, native, true);
+  const savedNative = await storage.resolve(originalId);
+  equal(await savedNative.wordOriginal.file.text(), "original package", "A native edit retains the source file");
+  equal(await savedNative.wordOriginal.edited.text(), "edited package", "A native edit stores the matching Word package");
+  equal(savedNative.draft.html, nativeDraft.html, "The editable draft is updated in the same revision");
+  const duplicate = await storage.duplicate(originalId, "Editable copy", version.revision);
+  assert(!(await storage.resolve(duplicate.id)).wordOriginal, "Draft duplicates exclude the original package");
+  await storage.remove(originalId, version.revision);
+  const originalKey = "word-original:" + originalId;
+  const originals = () => openTransaction(["document-state"], "readonly");
+  equal(await request((await originals()).objectStore("document-state").get(originalKey)), undefined, "Deleting a draft removes its original Word file");
+  const newOriginal = { ...fixture.wordOriginal, baseline: null };
+  const add = IDBObjectStore.prototype.add;
+  IDBObjectStore.prototype.add = function (value, key) {
+    if (key === originalKey) throw new DOMException("Simulated interruption", "AbortError");
+    return add.apply(this, arguments);
+  };
+  try {
+    await rejects(storage.save(originalId, "word", fixture.draft, 0, false, null, null, newOriginal), "AbortError");
+    equal(await storage.read(originalId), null, "Saving the draft and the original Word file is atomic");
+  } finally { IDBObjectStore.prototype.add = add; }
+  await storage.save(originalId, "word", fixture.draft, 0, false, null, null, newOriginal);
 
   const active = await storage.read(workspaceIds.markdown);
   const draft = latexStarter("article");
@@ -275,7 +338,11 @@ async function verifyReload(storage) {
   tx.objectStore("document-assets").delete(active.assetIds[0]);
   await done;
   equal((await storage.resolve(active.id)).missingAssets, active.assetIds, "A missing document asset must be reported");
+  const familyMember = await verifyBridge(storage);
   await storage.purge();
+  equal(await request((await originals()).objectStore("document-state").get(originalKey)), undefined, "Remember Draft purge removes original Word files");
+  equal(await storage.familyFor(familyMember), null, "Purge removes Bridge reverse lookups");
+  equal((await storage.listStudioTemplates(null)).map(item => item.name), ["Personal paper"], "Purge preserves personal templates");
   const disabled = createDocumentStorage({ canPersist: () => false });
   await rejects(disabled.migrate({ markdown: legacyMarkdown }), "NotAllowedError");
   await rejects(disabled.create("word", legacyWord), "NotAllowedError");
@@ -302,6 +369,86 @@ async function verifyReload(storage) {
   checks.push("reload, closed connection recovery, missing assets, opt-out purge, localStorage fallback and malformed legacy data");
 }
 
+async function verifyBridge(storage) {
+  const project = await storage.createProject("Bridge fixture");
+  const sourceDraft = { markdown: "# Methods\n\nFirst finding.", name: "Methods", images: {} };
+  const source = await storage.save("bridge-source", "markdown", sourceDraft, 0, false, project.id);
+  const wordDraft = { html: "<h1>Methods</h1><p>First finding.</p>", name: "Methods Word", header: "Dept." };
+  const before = (await storage.listMetadata()).length;
+  const write = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (value, key) {
+    if (this.name === "document-state" && key?.startsWith("bridge-family:")) {
+      throw new DOMException("Simulated interruption", "AbortError");
+    }
+    return write.apply(this, arguments);
+  };
+  try { await rejects(storage.bridgeReview(source, null, "word", wordDraft), "AbortError"); }
+  finally { IDBObjectStore.prototype.put = write; }
+  equal((await storage.listMetadata()).length, before, "Failed family creation rolls back document and listing");
+  equal(await storage.familyFor(source.id), null, "Failed family creation leaves no family index");
+  const word = await storage.bridgeReview(source, null, "word", wordDraft);
+  const latexDraft = latexStarter("article");
+  const latex = await storage.bridgeReview(source, null, "latex", latexDraft);
+  const family = await storage.familyFor(word.id);
+  equal(family.members.map(item => item.id), [source.id, word.id, latex.id], "Family links all native IDs");
+  equal(syncStatus(family, source.id, word.id), "unchanged", "Approved creation establishes the baseline");
+  const renamed = await storage.rename(word.id, "Renamed Word", word.revision);
+  equal(syncStatus(await storage.familyFor(word.id), source.id, word.id), "unchanged", "Renaming keeps the same fingerprint");
+  const newWord = await storage.update(word.id, "word", { ...wordDraft, html: "<p>Independent finding.</p>" }, renamed.revision);
+  const updatedSource = await storage.update(source.id, "markdown", { ...sourceDraft, markdown: "New finding." }, source.revision);
+  equal(syncStatus(await storage.familyFor(word.id), source.id, word.id), "both", "Independent content edits produce a two-sided conflict");
+  await rejects(storage.bridgeReview(source, newWord, "word", wordDraft), "ConflictError");
+  try {
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === "document-state" && key?.startsWith("bridge-family:")) throw new DOMException("Interrupted", "AbortError");
+      return write.apply(this, arguments);
+    };
+    await rejects(storage.bridgeReview(updatedSource, newWord, "word", wordDraft), "AbortError");
+  } finally { IDBObjectStore.prototype.put = write; }
+  equal(await storage.read(word.id), newWord, "Failed update keeps the target unchanged");
+  equal(await storage.readVersions(word.id), [], "A failed update rolls back the recovery change");
+  const merged = await storage.bridgeReview(updatedSource, newWord, "word", wordDraft);
+  equal(merged.settings.header, "Dept.", "An update retains settings");
+  equal((await storage.readVersions(word.id))[0].draft.html, "<p>Independent finding.</p>", "Approved update saves the previous target");
+
+  const original = new Blob(["LaTeX template fixture"]);
+  const template = { version: 1, name: "Personal paper", kind: "latex", mode: "native", projectId: null,
+    sourceFingerprint: await sha256(await original.arrayBuffer()), profile: {}, design: {}, capabilities: { native: true, profile: false },
+    createdAt: Date.now(), updatedAt: Date.now(), diagnostics: [], listed: true };
+  const resource = { original, filename: "project.zip", tree: latexDraft.latex };
+  const personal = await storage.saveStudioTemplate({ ...template, id: "studio-personal" }, resource);
+  const scoped = await storage.saveStudioTemplate({ ...template, id: "studio-project", name: "Project paper", projectId: project.id }, resource);
+  equal((await storage.listStudioTemplates(project.id)).length, 2, "Project view lists project and personal templates");
+  equal((await storage.readStudioTemplate(personal.id)).resource.tree, latexDraft.latex, "Native template resources round-trip");
+  await storage.applyStudioSettings(latex.id, "latex", { ...latexDraft, studioMode: "native", studioTemplate: scoped.id }, latex.revision, () => {});
+  const exported = await storage.readProject(project.id);
+  equal(exported.studioTemplates.length, 1, "Export omits unrelated personal resources");
+  const imported = await storage.importProject(exported, exported.assets);
+  const restored = await storage.readProject(imported.id);
+  assert(restored.families[0].id !== family.id, "Import assigns a new family ID");
+  assert(restored.studioTemplates[0].template.id !== scoped.id, "Import assigns a new template ID");
+  equal(restored.documents.find(row => row.kind === "latex").settings.studioTemplate, restored.studioTemplates[0].template.id, "Template assignments are remapped");
+  await storage.moveToProject(word.id, null);
+  const partial = await storage.readProject(project.id);
+  assert(!partial.families[0].members.some(item => item.id === word.id), "Partial archives omit outside member IDs");
+  assert(!partial.families[0].baselines.some(item => item.source === word.id || item.target === word.id), "Partial archives omit outside baselines");
+  await storage.deleteProject(project.id);
+  equal((await storage.familyFor(source.id)).members.length, 3, "Project deletion keeps family membership");
+  await storage.detachRepresentation(word.id, merged.revision);
+  equal(await storage.familyFor(word.id), null, "Detaching clears reverse lookup");
+  assert(await storage.read(word.id), "Detaching preserves the draft");
+  await storage.remove(source.id, updatedSource.revision);
+  assert(await storage.read(latex.id), "Deleting one representation preserves siblings");
+  equal((await storage.familyFor(latex.id)).members.length, 1, "Sibling lookup remains valid");
+  const earlier = await storage.create("markdown", sourceDraft);
+  const legacy = await storage.create("word", { ...wordDraft, sourceDocument: earlier.id, source: await sha256(legacyWordSignature(sourceDraft)) });
+  const wrong = await storage.create("word", { ...wordDraft, sourceDocument: earlier.id, source: "unverified" });
+  await rejects(storage.linkLegacy(earlier.id, wrong.id), "DataError");
+  equal(syncStatus(await storage.linkLegacy(earlier.id, legacy.id), earlier.id, legacy.id), "unreviewed", "Verified provenance can link without a guessed baseline");
+  checks.push("Bridge atomic creation, conflict review, rollback, recovery, archive remapping, detachment and template persistence");
+  return latex.id;
+}
+
 globalThis.documentStorageTests = (async () => {
   const storage = createDocumentStorage();
   if (sessionStorage.getItem("reload")) await verifyReload(storage);
@@ -309,6 +456,7 @@ globalThis.documentStorageTests = (async () => {
     await verifyMigration(storage);
     await verifyStorage(storage);
     await verifyProjects(storage);
+    await verifyBulkActions(storage);
     sessionStorage.setItem("reload", "true");
   }
   return { checks };

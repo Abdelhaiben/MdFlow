@@ -107,7 +107,7 @@ test("document persistence and migration in Chromium", {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     const second = await fixtureResult(browser);
-    assert.equal(second.length, 1);
+    assert.equal(second.length, 2);
     t.diagnostic([...first, ...second].join("\n"));
   } finally {
     clearTimeout(timer);

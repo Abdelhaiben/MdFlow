@@ -14,6 +14,7 @@ const imageTag = /<img\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
 const attribute = /\s+([^\s"'<>/=]+)\s*=\s*(["'])(.*?)\2/gs;
 const layoutFields = ["tableStyle", "paper", "orientation", "header", "footer"];
 const layoutFlags = ["toc", "pageNumbers"];
+const templateFields = ["studioTemplate", "studioMode", "studioProfile"];
 const importFields = ["source", "sourceDocument", "originalName"];
 const diagnosticCounts = ["equationFallback", "missingImages"];
 const diagnosticFlags = ["trackedChanges", "comments", "wordScanIncomplete"];
@@ -78,7 +79,7 @@ export function validateDocument(document) {
   if (!isTimestamp(document.createdAt) || !isTimestamp(document.updatedAt) || document.createdAt > document.updatedAt ||
       !Number.isSafeInteger(document.revision) || document.revision < 1) reject("Invalid document revision.");
   if (!record(document.settings) || !record(document.details)) reject("Invalid document settings.");
-  optionalFields(document.settings, ["template", ...layoutFields], layoutFlags);
+  optionalFields(document.settings, ["template", ...layoutFields, ...templateFields], layoutFlags);
   optionalFields(document.details, importFields, ["starter", "dirty", "imported", "autoName"]);
   if (document.details.diagnostics != null) diagnostics(document.details.diagnostics);
   if (!Array.isArray(document.references) || document.references.length > referenceLimit || !Array.isArray(document.assetIds)) reject("Invalid document asset list.");
@@ -101,7 +102,7 @@ export function validateDocument(document) {
 
 export function validateArchiveDocument(document) {
   validateDocument(document);
-  const settings = optionalFields(document.settings, ["template", ...layoutFields], layoutFlags);
+  const settings = optionalFields(document.settings, ["template", ...layoutFields, ...templateFields], layoutFlags);
   const details = optionalFields(document.details, importFields, ["starter", "dirty", "imported", "autoName"]);
   if (document.details.diagnostics != null) details.diagnostics = diagnostics(document.details.diagnostics);
   return { ...document, settings, details };
@@ -182,7 +183,7 @@ export async function prepareDocument(kind, draft, id, date = Date.now()) {
     }
     if (byURL.size) content = replaceImageSources(content, uri => byURL.has(uri) ? "mdflow-asset:" + byURL.get(uri) : uri);
   }
-  const settings = optionalFields(draft, ["template", ...layoutFields], layoutFlags);
+  const settings = optionalFields(draft, ["template", ...layoutFields, ...templateFields], layoutFlags);
   const details = optionalFields(draft, importFields, ["starter", "dirty", "imported", "autoName"]);
   if (kind === "word" && draft.diagnostics != null) details.diagnostics = diagnostics(draft.diagnostics);
   const document = validateDocument({

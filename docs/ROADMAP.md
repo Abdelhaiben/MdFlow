@@ -16,3 +16,19 @@ Phase 2C adds projects, portable project archives, and publishing presets. It bu
 Phase 3 adds LaTeX Studio with multi-file documents, CodeMirror editing, optional Tectonic builds, PDF.js preview, source ZIPs, and Phase 2C project archive integration. Next work includes source-to-PDF navigation backed by SyncTeX. [LaTeX Studio architecture](ARCHITECTURE.md#latex-studio)
 
 Phase 4 adds opt-in AI Studio with provider profiles, text chat, explicit context approval, and reviewable changes in the three editors. The first release limits in-place edits to conservative structural boundaries. [AI Studio architecture](ARCHITECTURE.md#ai-studio)
+
+## Phase 5 release candidate work
+
+Agent integrations add a scoped Windows local API, CLI, MCP over stdio, Chromium Web Clipper, and desktop review and activity. The Assistant adds a resizable dock and response-local errors. Test installed upgrades, the registered browser bridge and compatibility with target MCP clients before distribution. [Integration guide](INTEGRATIONS.md)
+
+## MdFlow Bridge local milestone
+
+1. Family storage, independent content fingerprints, and six local conversion adapters.
+2. Linked workspace switching, reviewed updates and conflicts, Template Studio, and version 3 project archives.
+3. Source-mapped Visual LaTeX, Word package fidelity checks, and production verification.
+
+Cross-format automatic merges, native Word cover and multisection reproduction, and broader LaTeX macro-aware Visual editing remain follow-on work. See [Bridge architecture](ARCHITECTURE.md#mdflow-bridge) and the [verification report](BRIDGE-VERIFICATION.md).
+
+Regular DOCX imports now open in the original Word print layout. The editable draft remains available in Page View, and earlier imports can attach their original DOCX without replacing draft content.
+
+Word Page View supports direct text replacements in the DOCX while retaining its formatting and package resources. Editing fields, equations and other Word objects remains future work.

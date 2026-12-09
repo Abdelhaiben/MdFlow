@@ -343,11 +343,11 @@ def word_page_parts(package, number_pages, header, footer, paper, orientation, p
 
 
 def format_word_document(content, number_pages=False, *, neutral=False, header="", footer="", paper=None,
-                         orientation="portrait", profile=None, table_style="default", template=None):
+                         orientation="portrait", profile=None, table_style="default", template=None, native_table=None):
     with ZipFile(BytesIO(content)) as original:
         changes = word_page_parts(original, number_pages, header, footer, paper, orientation, profile) if any((number_pages, header, footer, paper, profile)) else {}
         document_xml = changes.get("word/document.xml") or original.read("word/document.xml")
-        if table_style != "default" or any(marker in document_xml for marker in (b'MdWordFigure:', b'MdWordCell:', b'MdWordBoxMarker')):
+        if native_table or table_style != "default" or any(marker in document_xml for marker in (b'MdWordFigure:', b'MdWordCell:', b'MdWordBoxMarker')):
             doc = minidom.parseString(document_xml)
             align_figures(doc)
             format_cells(doc)
@@ -356,6 +356,15 @@ def format_word_document(content, number_pages=False, *, neutral=False, header="
             if table_style != "default":
                 accent = profile["accent"][1:] if profile else TABLE_ACCENTS.get(template, "184688")
                 color_table(doc, table_style, accent)
+            if native_table:
+                for table in doc.getElementsByTagNameNS(W, "tbl"):
+                    props = first_child(table, "tblPr")
+                    if props is None:
+                        props = word_child(table, "tblPr", before=table.firstChild)
+                    style = first_child(props, "tblStyle")
+                    if style is None:
+                        style = word_child(props, "tblStyle", before=props.firstChild)
+                    style.setAttributeNS(W, "w:val", native_table)
             changes["word/document.xml"] = doc.toxml("utf-8")
         style_xml = original.read("word/styles.xml")
         if neutral or profile or any(marker in style_xml for marker in (b"MdWordP-", b"MdWordInk-", b"MdWordAlert-")):
