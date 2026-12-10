@@ -2,8 +2,9 @@ import { prepareDocument, prepareImage, resolveDocument, validateArchiveDocument
 import { archiveLimit, customTemplate, publishingPreset, validateProject } from "./project-model.js";
 import { readDiagnostics } from "./conversion-diagnostics.js";
 import { sanitizeProjectWord } from "./word-editor.js";
-import { validateFamily } from "./bridge-family.js";
+import { sha256, validateFamily } from "./bridge-family.js";
 import { validateStudioResource, validateStudioTemplate } from "./template-studio-model.js";
+import { validWordOriginal, wordCurrentFile, wordOriginalLimit } from "./word-original.js";
 
 function missingTemplate(id, templates) {
   return typeof id === "string" && customTemplate.test(id) && !Object.hasOwn(templates, id);
@@ -18,12 +19,37 @@ function dataURL(blob) {
   });
 }
 
+function decodePackage(encoded) {
+  const parts = [];
+  for (let offset = 0; offset < encoded.length; offset += 32768) {
+    parts.push(Uint8Array.from(atob(encoded.slice(offset, offset + 32768)), char => char.charCodeAt(0)));
+  }
+  return new Blob(parts, { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
+
 export async function exportArchive(request, snapshot) {
-  const { project, presets, templates, documents, assets, families = [], studioTemplates = [] } = snapshot;
-  const size = [...assets.values()].reduce((total, file) => total + file.size, 0) +
+  const { project, presets, templates, documents, assets, families = [], studioTemplates = [], wordOriginals = new Map() } = snapshot;
+  let size = [...assets.values()].reduce((total, file) => total + file.size, 0) +
     studioTemplates.reduce((total, row) => total + row.resource.original.size, 0) +
     new TextEncoder().encode(JSON.stringify({ documents, templates })).length;
+  const packages = new Map();
+  async function nativePackage(blob) {
+    const hash = await sha256(await blob.arrayBuffer());
+    if (!packages.has(hash)) {
+      size += blob.size;
+      if (size > archiveLimit) throw new Error("This archive exceeds 32 MB. Export large Word documents as DOCX files.");
+      packages.set(hash, blob);
+    }
+    return hash;
+  }
   if (size > archiveLimit) throw new Error("A project archive can contain up to 32 MB.");
+  const wordDocuments = [];
+  for (const [id, resource] of wordOriginals) {
+    if (!validWordOriginal(resource)) throw new Error("A saved native Word package is unavailable.");
+    const original = await nativePackage(resource.file);
+    const current = resource.edited ? await nativePackage(wordCurrentFile(resource)) : original;
+    wordDocuments.push({ id, filename: resource.name, original, current, baseline: resource.baseline, design: resource.design ?? null });
+  }
   const ids = new Set(documents.map(row => row.id));
   const portable = documents.map(row => {
     const settings = { ...row.settings };
@@ -47,9 +73,12 @@ export async function exportArchive(request, snapshot) {
   const native = await Promise.all(studioTemplates.map(async ({ template, resource }) => ({
     template, filename: resource.filename, original: (await dataURL(resource.original)).split(",")[1],
   })));
-  const version = families.length || native.length ? 3 : portable.some(row => row.kind === "latex") ? 2 : 1;
+  const version = wordDocuments.length ? 4 : families.length || native.length ? 3 : portable.some(row => row.kind === "latex") ? 2 : 1;
+  const wordPackages = Object.fromEntries(await Promise.all([...packages].map(async ([hash, blob]) =>
+    [hash, (await dataURL(blob)).split(",")[1]])));
   const response = await request("project/export", { version, project, presets: portablePresets, templates, documents: portable,
-    assets: images, ...(version === 3 ? { families, ...(native.length ? { studioTemplates: native } : {}) } : {}) });
+    assets: images, ...(version >= 3 ? { families, ...(native.length ? { studioTemplates: native } : {}) } : {}),
+    ...(version === 4 ? { wordDocuments, wordPackages } : {}) });
   return response.blob();
 }
 
@@ -67,6 +96,30 @@ export async function inspectArchive(request, file) {
   }
   archive.documents = archive.documents.map(validateArchiveDocument);
   const records = new Map(archive.documents.map(row => [row.id, row]));
+  if (archive.version === 4) {
+    const referenced = new Set(archive.wordDocuments.flatMap(row => [row.original, row.current]));
+    const packages = new Map();
+    let size = 0;
+    for (const hash of referenced) {
+      const encoded = archive.wordPackages?.[hash];
+      if (typeof encoded !== "string" || encoded.length > Math.ceil(wordOriginalLimit / 3) * 4) throw new Error("A native Word package is missing or too large.");
+      const blob = decodePackage(encoded);
+      size += blob.size;
+      if (size > archiveLimit || await sha256(await blob.arrayBuffer()) !== hash) throw new Error("A native Word package failed its size or checksum check.");
+      packages.set(hash, blob);
+    }
+    if (Object.keys(archive.wordPackages).length !== referenced.size) throw new Error("The archive has unrelated native Word packages.");
+    archive.wordOriginals = new Map();
+    for (const row of archive.wordDocuments) {
+      const resource = { version: 1, name: row.filename, file: packages.get(row.original),
+        ...(row.current !== row.original ? { edited: packages.get(row.current) } : {}),
+        baseline: row.baseline, ...(row.design ? { design: row.design } : {}) };
+      if (records.get(row.id)?.kind !== "word" || archive.wordOriginals.has(row.id) || !validWordOriginal(resource))
+        throw new Error("Invalid native Word entry in the archive.");
+      archive.wordOriginals.set(row.id, resource);
+    }
+    delete archive.wordPackages;
+  }
   for (const family of archive.families ?? []) validateFamily(family, records);
   if (archive.studioTemplates) archive.studioTemplates = archive.studioTemplates.map(({ template, filename, original, tree }) => {
     const parts = [];
@@ -102,7 +155,7 @@ export async function inspectArchive(request, file) {
   return { archive, files };
 }
 
-export function archiveSummary({ documents, presets, templates, project, families = [], studioTemplates = [] }, assetCount) {
+export function archiveSummary({ documents, presets, templates, project, families = [], studioTemplates = [], wordOriginals = new Map() }, assetCount) {
   const count = kind => documents.filter(row => row.kind === kind).length;
   const latex = count("latex");
   const counts = [project.name, count("markdown") + " Markdown", count("word") + " Word",
@@ -114,5 +167,6 @@ export function archiveSummary({ documents, presets, templates, project, familie
     .some(template => missingTemplate(template, templates));
   return counts + (names.length ? ". Includes " + names.join(", ") + (documents.length > 4 ? ", and others" : "") : "") +
     (unavailable ? ". Unavailable templates use Modern in the exported copy." : "") +
+    (wordOriginals.size ? ". Includes " + wordOriginals.size + " native Word packages and their imported originals." : "") +
     (studioTemplates.length ? ". Includes original Word or LaTeX template files and their example content." : "");
 }

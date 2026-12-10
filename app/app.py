@@ -40,7 +40,8 @@ from template_studio import analyze_latex, analyze_word, native_table_style, wor
 from updates import VERSION, UpdateChecker, download_update
 from word_conversion import WORD_OUTPUTS, WordConversionError, convert_with_word, self_contained_word, word_renderer
 from word_layout import format_word_document
-from word_page_edit import replace_word_text
+from word_native import project_docx
+from word_page_edit import replace_word_text, synchronize_word, update_word_run
 
 
 ROOT = Path(__file__).resolve().parent
@@ -498,6 +499,9 @@ class ConverterHandler(BaseHTTPRequestHandler):
         if self.path == "/api/word/page-edit":
             self.edit_word_page()
             return
+        if self.path == "/api/word/native-model":
+            self.native_word_model()
+            return
         if self.path == "/api/check-update":
             self.send_bytes(HTTPStatus.OK, json.dumps(self.server.updates.check()).encode(), "application/json")
             return
@@ -891,17 +895,37 @@ class ConverterHandler(BaseHTTPRequestHandler):
             return
         self.send_bytes(HTTPStatus.OK, json.dumps(profile).encode(), "application/json")
 
+    def native_word_model(self):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if self.headers.get_content_type() != WORD_TYPE or not 0 < size <= WORD_LIMIT:
+                raise ValueError("Choose a Word file up to 10 MB.")
+            data = self.rfile.read(size)
+            if len(data) != size:
+                raise ValueError("The Word file could not be read.")
+            result = json.dumps(project_docx(data), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if len(result) > REQUEST_LIMIT:
+                raise ValueError("This document is too large for native Edit. Open it in Page View.")
+        except (ValueError, BadZipFile, DecompressionError, EOFError, ElementTree.ParseError, KeyError, RecursionError) as error:
+            self.send_problem(HTTPStatus.BAD_REQUEST, str(error) if type(error) is ValueError else "The Word design could not be read.")
+            return
+        self.send_bytes(HTTPStatus.OK, result, "application/json")
+
     def edit_word_page(self):
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if self.headers.get_content_type() != "application/json" or not 0 < size <= ((WORD_LIMIT + 2) // 3 * 4 + 64000):
+            if self.headers.get_content_type() != "application/json" or not 0 < size <= REQUEST_LIMIT:
                 raise ValueError("Choose a Word file up to 10 MB.")
             raw = self.rfile.read(size)
             payload = read_json(raw)
             if len(raw) != size or not isinstance(payload, dict) or not isinstance(payload.get("document"), str):
                 raise ValueError("The Word edit could not be read.")
             document = base64.b64decode(payload["document"], validate=True)
-            result = replace_word_text(document, payload.get("selected"), payload.get("replacement"))
+            mapped = payload.get("edit")
+            batch = payload.get("batch")
+            result = (synchronize_word(document, batch) if isinstance(batch, dict) else
+                      update_word_run(document, mapped) if isinstance(mapped, dict)
+                      else replace_word_text(document, payload.get("selected"), payload.get("replacement")))
         except (Base64Error, BadZipFile, DecompressionError, EOFError, ElementTree.ParseError, ExpatError, KeyError, RecursionError):
             self.send_problem(HTTPStatus.BAD_REQUEST, "The Word file could not be edited.")
             return

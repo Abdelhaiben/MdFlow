@@ -37,6 +37,7 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
     <symbol id="i-outline" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14m3-10h5m-5 4h5"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6m2-13v7h-7"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 0 4m0-9v5h5m3-3v5l3 2"/></symbol>
@@ -57,12 +58,17 @@
     <aside class="app-sidebar" id="workspace-rail" aria-label="App navigation">
       <div class="brand">
         <img src="icon.svg" alt="" width="32" height="32">
-        <h1>MdFlow</h1>
+        <div class="brand-wordmark"><h1>MdFlow</h1><span>Unified Document Studio</span></div>
       </div>
       <nav class="workspace-nav" aria-label="Document library">
         <button class="button button-quiet" type="button" data-library="all" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-library"/></svg><span>Documents</span></button>
         <button class="button button-quiet" type="button" data-library="recent"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>Recent</span></button>
         <button class="button button-quiet" type="button" data-library="favorites"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg><span>Favorites</span></button>
+      </nav>
+      <nav class="workspace-nav format-shortcuts" aria-label="Editors">
+        <button class="button button-quiet" type="button" data-format-shortcut="markdown"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>Markdown</span></button>
+        <button class="button button-quiet" type="button" data-format-shortcut="word"><svg class="icon" aria-hidden="true"><use href="#i-page"/></svg><span>Word editor</span></button>
+        <button class="button button-quiet" type="button" data-format-shortcut="latex"><svg class="icon" aria-hidden="true"><use href="#i-latex"/></svg><span>LaTeX Studio</span></button>
       </nav>
       <section class="project-navigation" aria-labelledby="projects-heading">
         <div class="project-heading">
@@ -222,7 +228,24 @@
 
     <section class="library-workspace" id="library-workspace" aria-labelledby="library-title">
       <div class="library-heading">
-        <div><h1 id="library-title">Documents</h1><p id="library-count" aria-live="polite"></p></div>
+        <div class="library-heading-main"><span class="library-heading-icon" aria-hidden="true"><svg class="icon"><use id="library-heading-symbol" href="#i-library"/></svg></span><div><h1 id="library-title">Documents</h1><p id="library-subtitle">Browse and organize your documents.</p></div></div>
+        <div id="project-actions" class="project-actions" hidden>
+          <button type="button" id="project-new-document" class="button button-primary">New document</button>
+          <button type="button" id="project-open-file" class="button button-outline">Open file</button>
+          <button type="button" id="project-presets" class="button button-outline">Publishing presets</button>
+        </div>
+      </div>
+      <nav id="library-projects" class="library-projects" aria-label="Document collections" hidden></nav>
+      <div id="project-summary" class="project-summary" hidden>
+        <span id="project-document-count"></span><span id="project-active-preset"></span>
+      </div>
+      <div class="library-toolbar">
+        <div id="library-type-filter" class="library-segments" role="group" aria-label="Filter by document type">
+          <button type="button" class="button" data-library-type="" aria-pressed="true">All</button>
+          <button type="button" class="button" data-library-type="markdown" aria-pressed="false">Markdown</button>
+          <button type="button" class="button" data-library-type="word" aria-pressed="false">Word</button>
+          <button type="button" class="button" data-library-type="latex" aria-pressed="false">LaTeX</button>
+        </div>
         <div class="library-tools">
           <div id="project-controls" hidden>
             <details class="download-menu" id="project-menu">
@@ -237,6 +260,10 @@
           <label class="library-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="library-search" aria-label="Search document titles" placeholder="Search titles" autocomplete="off"></label>
           <button type="button" class="button button-outline" id="library-select" aria-pressed="false" hidden>Select</button>
           <label class="library-sort"><span>Sort by</span><select id="library-sort"><option value="edited">Last edited</option><option value="name">Name</option><option value="created">Date created</option></select></label>
+          <div id="library-display" class="library-segments" role="group" aria-label="Document layout">
+            <button type="button" class="button icon-button" data-library-display="list" aria-label="List layout" title="List layout" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg></button>
+            <button type="button" class="button icon-button" data-library-display="grid" aria-label="Grid layout" title="Grid layout" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg></button>
+          </div>
         </div>
       </div>
       <p class="work-notice" id="project-template-warning" role="status" hidden>The default preset’s template is unavailable. New documents use Modern.</p>
@@ -264,6 +291,7 @@
           </div>
         </aside>
       </div>
+      <footer class="library-footer"><span id="library-count" aria-live="polite"></span></footer>
     </section>
 
     <section id="markdown-workspace" aria-labelledby="workspace-markdown" hidden>
@@ -358,6 +386,7 @@
         </div>
       </div>
       <section class="pane source" aria-labelledby="source-title" id="source">
+        <div class="workspace-pane-caption"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>Markdown source</span></div>
         <div id="editor" class="editor-mount" data-font="consolas" data-size="15"></div>
         <div class="pane-footer">
           <span id="stats">0 words · 0 lines</span>
@@ -368,7 +397,7 @@
       <div id="markdown-divider" class="pane-divider" role="separator" tabindex="0" aria-label="Resize Markdown and Preview" aria-orientation="vertical" aria-controls="source preview-pane" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
 
       <section class="pane preview" aria-labelledby="preview-title" id="preview-pane">
-        <h2 class="visually-hidden" id="preview-title">Preview</h2>
+        <div class="workspace-pane-caption"><svg class="icon" aria-hidden="true"><use href="#i-page"/></svg><h2 id="preview-title">Rendered preview</h2></div>
         <span id="preview-state" class="preview-state" data-state="pending" role="status">Updating</span>
         <div class="preview-layout" id="preview-layout">
           <div class="preview-body" id="preview-scroll" tabindex="0" role="region" aria-label="Document preview">
@@ -493,9 +522,16 @@
       <div class="word-frame app-frame">
         <div class="word-controls">
           <div class="word-view-toggle" role="group" aria-label="Word view"><button class="button button-quiet" type="button" id="word-continuous" aria-pressed="true">Edit</button><button class="button button-quiet" type="button" id="word-paged" aria-pressed="false">Page View</button></div>
+          <div id="word-print-controls" class="word-status-controls word-print-controls" hidden></div>
+          <div class="word-view-actions">
+          <button id="word-inspector-toggle" type="button" class="button button-quiet" aria-controls="word-inspector" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-inspect"/></svg>Inspector</button>
           <details class="word-layout-options" id="word-layout-menu">
-            <summary class="button button-quiet"><svg class="icon"><use href="#i-settings"></use></svg>Layout <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
+            <summary class="button button-quiet"><svg class="icon"><use href="#i-settings"></use></svg>Design <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
             <div class="word-popover">
+              <button id="word-design-studio" type="button" class="button button-quiet">Template Studio</button>
+              <button id="word-source-attach" type="button" class="button button-quiet" hidden>Attach source DOCX</button>
+              <input id="word-source-file" type="file" accept=".docx" hidden>
+              <div id="word-design-settings">
               <div class="template-field">
                 <label for="rich-template">Word template</label>
                 <select id="rich-template">
@@ -514,8 +550,10 @@
               <label>Running header <input type="text" id="word-header" maxlength="100"></label>
               <label>Running footer <input type="text" id="word-footer" maxlength="100"></label>
               <label>Table style <select id="word-table-style"><option value="">Use template</option><option value="default">Default</option><option value="striped">Striped rows</option><option value="accent">Accent header</option></select></label>
+              </div>
             </div>
           </details>
+          </div>
         </div>
         <div class="word-toolbar" id="word-toolbar" role="group" aria-label="Word formatting">
           <div class="word-toolbar-group" role="group" aria-label="Undo and redo">
@@ -523,8 +561,11 @@
             <button type="button" class="button icon-button" data-word-action="redo" aria-label="Redo" title="Redo"><svg class="icon"><use href="#i-redo"></use></svg></button>
           </div>
           <div class="word-toolbar-group" role="group" aria-label="Text and inline formatting">
+            <input id="word-font" type="text" maxlength="80" aria-label="Font family" placeholder="Font">
+            <input id="word-font-size" type="number" min="1" max="200" step="0.5" aria-label="Font size in points" placeholder="pt">
             <label class="visually-hidden" for="word-style">Paragraph style</label>
             <select id="word-style">
+              <option value="mixed" disabled hidden>Mixed styles</option>
               <option value="paragraph">Normal</option>
               <option value="1">Heading 1</option><option value="2">Heading 2</option>
               <option value="3">Heading 3</option><option value="4">Heading 4</option>
@@ -532,6 +573,14 @@
             </select>
             <button type="button" class="button icon-button" data-word-action="bold" aria-label="Bold" title="Bold (Ctrl+B)" aria-pressed="false"><strong aria-hidden="true">B</strong></button>
             <button type="button" class="button icon-button" data-word-action="italic" aria-label="Italic" title="Italic (Ctrl+I)" aria-pressed="false"><em aria-hidden="true">I</em></button>
+            <button type="button" class="button icon-button" data-word-action="underline" aria-label="Underline" title="Underline (Ctrl+U)" aria-pressed="false"><u aria-hidden="true">U</u></button>
+          </div>
+          <div class="word-toolbar-group word-quick-insert" role="group" aria-label="Paragraph and insertion">
+            <button type="button" class="button icon-button" data-word-action="bulletList" aria-label="Bulleted list" title="Bulleted list" aria-pressed="false"><svg class="icon"><use href="#i-list"></use></svg></button>
+            <button type="button" class="button icon-button" data-word-action="orderedList" aria-label="Numbered list" title="Numbered list" aria-pressed="false"><span aria-hidden="true">1.</span></button>
+            <button type="button" class="button icon-button" id="word-image" aria-label="Insert image" title="Insert image"><svg class="icon"><use href="#i-image"></use></svg></button>
+            <select id="word-align" aria-label="Quick paragraph alignment"><option value="mixed" disabled hidden>Mixed</option><option value="">Align</option><option value="default">Default</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select>
+            <button type="button" class="button icon-button" data-word-action="insertTable" aria-label="Insert table" title="Insert table"><svg class="icon" aria-hidden="true"><use href="#i-table"/></svg></button>
           </div>
           <button class="button button-quiet ai-toggle" type="button" data-ai-toggle aria-label="Assistant" title="Assistant (Ctrl+Shift+I)" aria-controls="ai-panel" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-assistant"/></svg><span>Assistant</span></button>
           <button type="button" class="button button-quiet" id="word-navigation-toggle" aria-expanded="false" aria-controls="word-navigation" title="Find &amp; outline"><svg class="icon"><use href="#i-search"></use></svg><span>Find</span></button>
@@ -540,15 +589,11 @@
             <summary class="button button-quiet">More formatting <svg class="icon chevron"><use href="#i-chevron"></use></svg></summary>
             <div class="word-popover editor-tools" aria-label="Additional Word formatting" role="group">
               <div class="editor-tool-row" aria-label="Text and objects" role="group">
-                <button type="button" class="button icon-button" data-word-action="underline" aria-label="Underline" title="Underline (Ctrl+U)" aria-pressed="false"><u aria-hidden="true">U</u></button>
                 <button type="button" class="button icon-button" data-word-action="strike" aria-label="Strikethrough" title="Strikethrough" aria-pressed="false"><s aria-hidden="true">S</s></button>
                 <button type="button" class="button icon-button" data-word-action="highlight" aria-label="Highlight" title="Highlight" aria-pressed="false"><mark aria-hidden="true">H</mark></button>
                 <button type="button" class="button icon-button" id="word-link" aria-label="Edit link" title="Edit link" aria-haspopup="dialog"><svg class="icon"><use href="#i-link"></use></svg></button>
-                <button type="button" class="button icon-button" id="word-image" aria-label="Insert image" title="Insert image"><svg class="icon"><use href="#i-image"></use></svg></button>
               </div>
               <div class="editor-tool-row" role="group" aria-label="Lists and breaks">
-                <button type="button" class="button icon-button" data-word-action="bulletList" aria-label="Bulleted list" title="Bulleted list" aria-pressed="false"><svg class="icon"><use href="#i-list"></use></svg></button>
-                <button type="button" class="button icon-button" data-word-action="orderedList" aria-label="Numbered list" title="Numbered list" aria-pressed="false"><span aria-hidden="true">1.</span></button>
                 <button type="button" class="button icon-button" data-word-action="taskList" aria-label="Checklist" title="Checklist" aria-pressed="false"><span aria-hidden="true">☑</span></button>
                 <button type="button" class="button icon-button" data-word-action="pageBreak" aria-label="Insert page break" title="Page break (Ctrl+Enter)"><svg class="icon"><use href="#i-break"></use></svg></button>
                 <button type="button" class="button button-quiet" id="word-footnote">Footnote</button>
@@ -557,7 +602,6 @@
               <details class="table-menu editor-tool-section" id="word-table-menu">
                 <summary class="button button-quiet"><svg class="icon"><use href="#i-table"></use></svg>Table</summary>
                 <div class="editor-tool-body" role="group" aria-label="Table actions">
-                  <button type="button" class="button button-quiet" data-word-action="insertTable">Insert table</button>
                   <button type="button" class="button button-quiet" data-word-action="addRowAfter">Add row below</button>
                   <button type="button" class="button button-quiet" data-word-action="addColumnAfter">Add column after</button>
                   <button type="button" class="button button-quiet" data-word-action="deleteRow">Delete row</button>
@@ -568,7 +612,6 @@
                   <button type="button" class="button button-quiet" data-word-action="deleteTable">Delete table</button>
                 </div>
               </details>
-              <select id="word-align" aria-label="Quick paragraph alignment"><option value="">Align</option><option value="default">Default</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select>
               <details class="editor-tool-section" id="paragraph-menu">
                 <summary class="button button-quiet">Paragraph</summary>
                 <form class="editor-tool-body" id="paragraph-form">
@@ -591,39 +634,17 @@
           <label>Cell shade <input id="word-cell-shade" type="color" value="#edf3fc"></label><button type="button" id="word-cell-clear" class="button button-quiet">Clear shade</button><button type="button" id="word-cell-borders" class="button button-quiet" aria-pressed="true">Cell borders</button>
         </div>
         <p class="word-import-note" id="word-import-note" hidden>The editor imports editable content with tracked changes accepted, including supported PNG and JPEG images. Keep the original for page layout, comments, and revision history.</p>
+        <div class="word-studio-body" id="word-studio-body">
+        <div class="word-studio-document">
         <div id="word-page-view" class="word-page-view" tabindex="-1" hidden>
-          <div id="word-page-controls" class="word-page-controls" hidden>
-            <div id="word-page-sources" class="word-view-toggle" role="group" aria-label="Page View source" hidden>
-              <button id="word-page-original" type="button" class="button button-quiet" aria-pressed="false">Original</button>
-              <button id="word-page-draft" type="button" class="button button-quiet" aria-pressed="false">Draft</button>
-            </div>
-            <button id="word-page-attach" type="button" class="button button-outline" hidden>Attach original DOCX</button>
-            <button id="word-page-edit" type="button" class="button button-outline" hidden>Edit text</button>
-            <button id="word-page-undo" type="button" class="button button-quiet" hidden>Undo text edit</button>
-            <input id="word-page-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
-          </div>
           <p id="word-page-status" class="status" role="status"></p>
           <div class="empty-actions">
             <button id="word-page-return" type="button" class="button button-outline" hidden>Return to Edit</button>
             <button id="word-page-retry" type="button" class="button button-outline" hidden>Retry Page View</button>
+            <button id="word-page-approximate" type="button" class="button button-outline" hidden>Show approximate preview</button>
           </div>
           <div id="word-pages" aria-label="PDF page preview"></div>
         </div>
-        <dialog id="word-page-editor" class="settings-dialog" aria-labelledby="word-page-editor-title">
-          <form id="word-page-editor-form" class="drawer-content">
-            <h2 id="word-page-editor-title">Edit Word page text</h2>
-            <label for="word-page-find">Text on the page</label>
-            <input id="word-page-find" type="text" maxlength="4000" autocomplete="off" required aria-describedby="word-page-edit-hint word-page-edit-error">
-            <p id="word-page-edit-hint">Select text on the page before opening this form, or enter the exact words here.</p>
-            <label for="word-page-replacement">Replacement</label>
-            <input id="word-page-replacement" type="text" maxlength="4000" autocomplete="off" aria-describedby="word-page-edit-error">
-            <p id="word-page-edit-error" class="status" role="status"></p>
-            <div class="work-actions">
-              <button id="word-page-edit-cancel" type="button" class="button button-quiet">Cancel</button>
-              <button id="word-page-edit-apply" type="submit" class="button button-primary">Apply text edit</button>
-            </div>
-          </form>
-        </dialog>
         <div class="word-edit-layout" id="word-edit-layout">
           <aside id="word-navigation" class="word-navigation" aria-label="Word navigation" hidden>
             <div class="word-nav-head"><h3>Find and replace</h3><button type="button" id="word-navigation-close" class="button icon-button" aria-label="Close Word navigation"><svg class="icon"><use href="#i-close"></use></svg></button></div>
@@ -645,12 +666,58 @@
             <ol id="word-outline-list" class="word-outline-list"></ol>
           </aside>
           <div class="word-canvas" id="word-canvas">
+            <div id="word-ruler" class="word-ruler" role="img" hidden></div>
             <div id="word-paper" class="paper document-content word-paper" data-template="modern"></div>
             <button type="button" id="word-image-handle" class="image-resize-handle" title="Drag to resize. Use the arrow keys to adjust." aria-label="Resize selected image" hidden></button>
           </div>
         </div>
-        <div class="pane-footer">
+        </div>
+        <aside id="word-inspector" class="word-inspector" aria-labelledby="word-inspector-title" hidden>
+          <div class="word-inspector-heading"><h2 id="word-inspector-title">Inspector</h2><button id="word-inspector-close" class="button icon-button" type="button" aria-label="Close Word inspector"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+          <details open>
+            <summary>Document</summary>
+            <div class="word-inspector-content">
+              <strong id="word-inspector-name"></strong>
+              <p id="word-inspector-source"></p>
+              <dl>
+                <div><dt>Page setup</dt><dd id="word-inspector-paper"></dd></div>
+                <div><dt>Revision</dt><dd id="word-inspector-revision"></dd></div>
+                <div id="word-inspector-pages-row" hidden><dt>Pages</dt><dd id="word-inspector-pages"></dd></div>
+              </dl>
+            </div>
+          </details>
+          <details open id="word-inspector-styles">
+            <summary>Styles</summary>
+            <div class="word-inspector-content">
+              <p id="word-inspector-selection"></p>
+              <button id="word-inspector-paragraph" type="button" class="button button-quiet">Paragraph settings</button>
+            </div>
+          </details>
+          <details open>
+            <summary>Design</summary>
+            <div class="word-inspector-content">
+              <button id="word-inspector-templates" type="button" class="button button-quiet">Template Studio</button>
+              <button id="word-inspector-family" type="button" class="button button-quiet">Linked representations</button>
+              <button id="word-inspector-layout" type="button" class="button button-quiet">Page setup</button>
+            </div>
+          </details>
+        </aside>
+        </div>
+        <div class="pane-footer word-status-bar">
           <span id="word-count">0 words</span>
+          <div id="word-screen-controls" class="word-status-controls">
+          <div id="word-page-navigation" class="word-status-controls" role="group" aria-label="Page navigation" hidden>
+            <button id="word-page-prev" type="button" class="button icon-button" aria-label="Previous page">‹</button>
+            <input id="word-page-number" type="number" min="1" aria-label="Go to page">
+            <span id="word-page-total"></span>
+            <button id="word-page-next" type="button" class="button icon-button" aria-label="Next page">›</button>
+          </div>
+          <div class="word-status-controls word-zoom-controls" role="group" aria-label="Word zoom">
+            <button id="word-zoom-out" type="button" class="button icon-button" aria-label="Zoom out">−</button>
+            <select id="word-zoom" aria-label="Word zoom"><option value="fit" selected>Fit width</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select>
+            <button id="word-zoom-in" type="button" class="button icon-button" aria-label="Zoom in">+</button>
+          </div>
+          </div>
         </div>
       </div>
     </section>
@@ -898,7 +965,12 @@
 
   <dialog id="history-dialog" class="settings-dialog side-drawer" aria-labelledby="history-title">
     <div class="settings-header"><h2 id="history-title">Draft history</h2><button type="button" class="button icon-button" id="history-close" aria-label="Close history">×</button></div>
-    <div class="drawer-content"><div id="history-list"></div><pre id="history-preview" class="draft-preview" aria-live="polite"></pre><button type="button" class="button button-primary" id="history-restore" disabled>Restore version</button></div>
+    <div class="drawer-content">
+      <button id="word-source-restore" type="button" class="button button-quiet" hidden>Restore imported version</button>
+      <button id="word-source-backup" type="button" class="button button-quiet" hidden>Download recovery DOCX</button>
+      <div id="history-list"></div><pre id="history-preview" class="draft-preview" aria-live="polite"></pre>
+      <button type="button" class="button button-primary" id="history-restore" disabled>Restore version</button>
+    </div>
   </dialog>
   <dialog id="review-dialog" class="settings-dialog review-dialog" aria-labelledby="review-title">
     <div class="settings-header"><h2 id="review-title">Review changes</h2><button type="button" class="button icon-button" id="review-close" aria-label="Close review">×</button></div>

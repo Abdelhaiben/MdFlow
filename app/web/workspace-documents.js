@@ -1,15 +1,15 @@
 const retryable = new Set(["AbortError", "InvalidStateError", "UnknownError"]);
 const week = 7 * 86400000;
 
-export function selectDocuments(rows, { view = "all", projectIds, search = "", sort = "edited", now = Date.now() } = {}) {
+export function selectDocuments(rows, { view = "all", projectIds, kind = "", search = "", sort = "edited", now = Date.now() } = {}) {
   const query = search.trim().toLocaleLowerCase();
   const order = sort === "name" ? (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })
     : sort === "created" ? (a, b) => b.createdAt - a.createdAt : (a, b) => b.updatedAt - a.updatedAt;
   return rows.filter(row => (!projectIds || projectIds.has(row.id)) && (view !== "favorites" || row.favorite) && (view !== "recent" || row.updatedAt >= now - week)
-    && row.name.toLocaleLowerCase().includes(query)).sort((a, b) => order(a, b) || a.id.localeCompare(b.id));
+    && (!kind || row.kind === kind) && row.name.toLocaleLowerCase().includes(query)).sort((a, b) => order(a, b) || a.id.localeCompare(b.id));
 }
 
-export function createWorkspaceDocuments({ storage, enabled, capture, changed, delay = 350 }) {
+export function createWorkspaceDocuments({ storage, enabled, capture, prepareSave, changed, delay = 350 }) {
   const rows = new Map();
   const tabs = new Map();
   const loading = new Map();
@@ -100,9 +100,12 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
       const generation = tab.generation;
       try {
         if (tab.missingAssets.length) throw new DOMException("This document has unavailable images. Export a copy to keep your edits.", "DataError");
-        const draft = capture(tab);
+        const captured = capture(tab);
+        const pending = await prepareSave?.(tab, captured);
+        const draft = pending?.draft ?? captured;
         let saved;
-        const input = [tab.id, tab.kind, draft, tab.revision, tab.favorite, tab.initialProject, guard, tab.wordOriginal];
+        const input = [tab.id, tab.kind, draft, tab.revision, tab.favorite, tab.initialProject, guard,
+          pending?.wordOriginal ?? tab.wordOriginal, pending?.replace ?? false];
         try { saved = await storage.save(...input); }
         catch (error) {
           if (!enabled() || !retryable.has(error.name)) throw error;
@@ -111,6 +114,9 @@ export function createWorkspaceDocuments({ storage, enabled, capture, changed, d
         rows.set(tab.id, { id: saved.id, kind: saved.kind, name: saved.name, revision: saved.revision,
           createdAt: saved.createdAt, updatedAt: saved.updatedAt, favorite: saved.favorite });
         tab.revision = saved.revision;
+        if (pending?.wordOriginal) tab.wordOriginal = pending.wordOriginal;
+        tab.installWordSource = false;
+        if (pending?.semantic && tab.nativeWord) tab.nativeWord.semantic = pending.semantic;
         tab.initialProject = null;
         tab.favorite = saved.favorite;
         tab.savedGeneration = generation;

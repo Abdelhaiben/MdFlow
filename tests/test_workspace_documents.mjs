@@ -19,15 +19,16 @@ test("Word Page View selects Original only when the imported content and layout 
 
 test("library views sort and search metadata without reading content", () => {
   const rows = [
-    { id: "a", name: "Report 10", createdAt: 30, updatedAt: 45, favorite: true },
-    { id: "b", name: "REPORT 2", createdAt: 35, updatedAt: 70, favorite: false },
-    { id: "c", name: "Notes", createdAt: 5, updatedAt: 90, favorite: true },
+    { id: "a", kind: "word", name: "Report 10", createdAt: 30, updatedAt: 45, favorite: true },
+    { id: "b", kind: "markdown", name: "REPORT 2", createdAt: 35, updatedAt: 70, favorite: false },
+    { id: "c", kind: "word", name: "Notes", createdAt: 5, updatedAt: 90, favorite: true },
   ];
   const options = (values) => selectDocuments(rows, values).map(row => row.id);
   assert.deepEqual(options({ view: "all", search: " report ", sort: "name" }), ["b", "a"]);
   assert.deepEqual(options({ view: "all", sort: "created" }), ["b", "a", "c"]);
   assert.deepEqual(options({ view: "favorites" }), ["c", "a"]);
   assert.deepEqual(options({ view: "recent", now: 7 * 86400000 + 60 }), ["c", "b"]);
+  assert.deepEqual(options({ kind: "word", search: "report", projectIds: new Set(["a", "b"]) }), ["a"]);
 });
 
 test("workspace sessions accept valid IDs and only safe editor positioning", () => {
@@ -120,4 +121,37 @@ test("duplicate opens reuse one tab and switching never cancels an older save", 
   model.forget();
   assert.equal(model.get("beta").revision, 0);
   assert.equal(await model.flushAll(), false);
+});
+
+test("a failed native preparation never saves HTML alone and a retry commits both", async () => {
+  const metadata = { id: "native", kind: "word", name: "Native", revision: 1, createdAt: 1, updatedAt: 1, favorite: false };
+  const previous = { file: new Blob(["base"]), design: "original" };
+  const edited = { ...previous, edited: new Blob(["native revision"]) };
+  const writes = [];
+  let available = false;
+  const workspace = createWorkspaceDocuments({
+    storage: {
+      resolve: async () => ({ metadata, draft: { html: "<p>Before</p>" }, wordOriginal: previous }),
+      async save(...args) { writes.push(args); return { ...metadata, revision: metadata.revision + 1 }; },
+    },
+    enabled: () => true, capture: tab => tab.draft, changed() {}, delay: 60000,
+    async prepareSave() {
+      if (!available) throw new Error("The Word patcher is unavailable");
+      return { draft: { html: "<p>Verified Word text</p>" }, wordOriginal: edited, replace: true };
+    },
+  });
+  const tab = await workspace.open("native");
+  tab.draft = { html: "<p>Pending edit</p>" };
+  workspace.mark(tab);
+  assert.equal(await workspace.flush(tab), false);
+  assert.equal(writes.length, 0);
+  assert.equal(tab.wordOriginal, previous);
+  assert.equal(tab.status, "failed");
+  assert.equal(workspace.dirty(tab), true);
+  available = true;
+  assert.equal(await workspace.flush(tab), true);
+  assert.equal(writes[0][2].html, "<p>Verified Word text</p>");
+  assert.equal(writes[0][7], edited);
+  assert.equal(writes[0][8], true);
+  assert.equal(tab.status, "saved");
 });

@@ -163,7 +163,9 @@ export function setupProjects({ storage, enabled, request, open, selectProject, 
     await archiveDialog("Export", archiveSummary(snapshot, snapshot.assets.size), withBusy(async () => {
       if (!await flush(null, id)) throw new Error("A document could not be saved. Resolve it before exporting the project.");
       const latest = await storage.readProject(id);
-      if (archiveSummary(latest, latest.assets.size) !== archiveSummary(snapshot, snapshot.assets.size)) {
+      const reviewed = new Map(snapshot.documents.map(row => [row.id, row.revision]));
+      if (latest.documents.length !== reviewed.size || latest.documents.some(row => reviewed.get(row.id) !== row.revision) ||
+          archiveSummary(latest, latest.assets.size) !== archiveSummary(snapshot, snapshot.assets.size)) {
         throw new Error("The project contents changed. Reopen export to review the current contents.");
       }
       download(await exportArchive(request, latest), latest.project.name);
@@ -398,5 +400,5 @@ export function setupProjects({ storage, enabled, request, open, selectProject, 
   get("publish-preset").onclick = () => { get("download-menu").open = false; openPublishing("apply"); };
   get("publish-settings").onclick = () => { get("download-menu").open = false; openPublishing("document"); };
 
-  return { find, assigned, defaultFor, refresh, render, move };
+  return { find, assigned, defaultFor, list: () => catalog.projects, refresh, render, move };
 }

@@ -13,6 +13,7 @@ import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 from unittest.mock import patch
+from fixtures.native_word import fixture as word_fixture
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
@@ -300,3 +301,38 @@ class BridgeArchiveTests(unittest.TestCase):
                          {file["path"] for file in tree["files"]})
         with self.assertRaisesRegex(ValueError, "family member"):
             pack_project({**manifest, "documents": rows[:1]})
+
+    def test_native_word_archive_deduplicates_and_validates_package_revisions(self):
+        original = word_fixture()
+        current = replace_word_text(original, "Field Notes", "Updated Field Notes")
+        packages = {sha256(data).hexdigest(): base64.b64encode(data).decode() for data in (original, current)}
+        source, edited = packages
+        records = [{"id": id, "schema": 2, "kind": "word", "name": id, "content": "<p>Updated Field Notes</p>",
+                    "settings": {}, "details": {}, "references": [], "assetIds": [], "createdAt": 1,
+                    "updatedAt": 2, "revision": 2, "favorite": False} for id in ("field", "copy")]
+        native = [{"id": row["id"], "filename": "Field.docx", "original": source, "current": edited,
+                   "baseline": None, "design": "original"} for row in records]
+        manifest = {"version": 4, "project": {"id": "project", "name": "Field", "defaultPreset": None},
+                    "documents": records, "presets": [], "templates": {}, "assets": {}, "families": [],
+                    "wordDocuments": native, "wordPackages": packages}
+        packed = pack_project(manifest)
+        with ZipFile(BytesIO(packed)) as archive:
+            self.assertEqual(set(archive.namelist()), {"manifest.json", "word/" + source, "word/" + edited})
+        restored = unpack_project(packed)
+        self.assertEqual(restored["wordDocuments"], native)
+        self.assertEqual(restored["wordPackages"], packages)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            pack_project({**manifest, "wordPackages": {**packages, edited: packages[source]}})
+        with patch("project_archive.WORD_EXPANDED_LIMIT", 1):
+            with self.assertRaisesRegex(ValueError, "Export the documents as DOCX"):
+                unpack_project(packed)
+        malformed = modified_package(original, {"../outside.xml": b"<x/>"})
+        digest = sha256(malformed).hexdigest()
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            pack_project({**manifest, "wordDocuments": [{**row, "original": digest} for row in native],
+                          "wordPackages": {digest: base64.b64encode(malformed).decode(), edited: packages[edited]}})
+        malformed = modified_package(original, {"word/document.xml": b"<unclosed>"})
+        digest = sha256(malformed).hexdigest()
+        with self.assertRaisesRegex(ValueError, "malformed XML"):
+            pack_project({**manifest, "wordDocuments": [{**row, "original": digest} for row in native],
+                          "wordPackages": {digest: base64.b64encode(malformed).decode(), edited: packages[edited]}})

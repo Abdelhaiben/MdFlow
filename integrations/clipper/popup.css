@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
-  --ground: #edf2f8;
-  --chrome: #f4f7fb;
+  --ground: #edf3f9;
+  --chrome: #f3f7fc;
   --paper: #fff;
   --ink: #17263a;
   --muted: #4f6178;
@@ -18,12 +18,12 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --ground: #151b25;
-    --chrome: #1c2532;
-    --paper: #202b39;
-    --ink: #f0f4fb;
-    --muted: #b2c1d4;
-    --line: #46566c;
+    --ground: #0b1422;
+    --chrome: #0e1928;
+    --paper: #142235;
+    --ink: #f1f6fe;
+    --muted: #aec1dc;
+    --line: #344c69;
     --accent: #a7caff;
     --on-accent: #152846;
     --wash: #293f59;

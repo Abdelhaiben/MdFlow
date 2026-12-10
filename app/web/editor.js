@@ -7,6 +7,7 @@ import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { createWordEditor, sanitizeProjectWord } from "./word-editor.js";
+import { nativeWordBatch, projectWord } from "./word-sync.js";
 import { setupBridge } from "./bridge-ui.js";
 import { setupTemplateStudio } from "./template-studio.js";
 import { loadDrafts } from "./draft-storage.js";
@@ -26,6 +27,7 @@ import { diffLines } from "diff";
 import { setupRecovery } from "./recovery.js";
 import { setupMarkdownTools, cleanAIFraming, cleanMarkdown } from "./markdown-tools.js";
 import { setupPageView } from "./page-view.js";
+import { setupWordStudio } from "./word-studio.js";
 import { defaultWordPageSource, wordCurrentFile, wordOriginalLimit, wordPreviewFingerprint } from "./word-original.js";
 import { setupTemplates } from "./templates.js";
 import { setupProjects } from "./projects-ui.js";
@@ -222,6 +224,8 @@ const editor = new EditorView({
   extensions: markdownExtensions,
 });
 const word = createWordEditor({
+  onProtectedEdit: message => announce(message, true),
+  onSelection: text => wordStudio.selection(text),
   onChange(loadedHTML) {
     if (!mountingDocument && activeTab?.kind === "word") activeTab.wordNativeHTML = loadedHTML;
     wordChanged();
@@ -255,12 +259,14 @@ const layout = setupWorkspaceLayout({
 const workspace = createWorkspaceDocuments({
   storage: documentStorage,
   capture: (tab) => tab === activeTab ? captureDraft(tab.kind) : tab.draft,
+  prepareSave: prepareNativeSave,
   enabled: () => canSaveDraft && rememberDrafts(),
   changed: () => queueMicrotask(drawWorkspace),
 });
 const workspaceUI = setupWorkspaceUI({
   model: workspace, current: () => ({
     active: activeTab?.id, view: libraryView, project: projects.find(libraryProject),
+    collections: projects.list(), preset: projects.defaultFor(libraryProject),
     projectIds: libraryProject ? new Set(workspace.rows().filter(row => projects.assigned(row.id) === libraryProject).map(row => row.id)) : null,
   }),
   open: id => activateDocument(id), close: closeDocument, action: libraryAction,
@@ -333,7 +339,101 @@ setupSplitPane({ grid: markdownSplit, divider: markdownDivider, preference: mark
   onSave(value) { markdownShare = value; savePreferences(); },
 });
 const wordOriginalPDFs = new WeakMap();
-const wordPageUndo = new WeakMap();
+const wordModels = new WeakMap();
+function inspectWordDesign(file) {
+  if (!wordModels.has(file)) {
+    wordModels.set(file, request("word/native-model", file).then(response => response.json()).catch(error => {
+      wordModels.delete(file);
+      throw error;
+    }));
+  }
+  return wordModels.get(file);
+}
+function isNativeWord(tab) {
+  return tab?.kind === "word" && Boolean(tab.wordOriginal) && (tab.wordOriginal.design === "original" || tab.verifiedWordDesign);
+}
+async function openNativeWord(tab) {
+  const file = wordCurrentFile(tab.wordOriginal);
+  let model;
+  try { model = await inspectWordDesign(file); }
+  catch (error) {
+    if (activeTab === tab) {
+      word.setEditable(false);
+      announce("This DOCX could not be mapped safely. You can still export the Word file. " + error.message, true);
+    }
+    return;
+  }
+  if (activeTab !== tab) return;
+  const projected = projectWord(model);
+  const native = { file, model, styles: projected.styles, initialHTML: tab.draft.html };
+  native.validate = doc => {
+    if (native.baseline) nativeWordBatch(native.baseline, doc, native.styles, model.fingerprint);
+  };
+  tab.nativeWord = native;
+  word.load(tab.draft.html, { doc: projected.doc, validate: native.validate });
+  native.baseline = word.previewContent()[0];
+  native.semantic = { doc: JSON.stringify(native.baseline), html: native.initialHTML };
+  showNativePaper(model);
+  if (model.restriction) announce(model.restriction, true);
+}
+
+function showNativePaper(model) {
+  const paper = get("word-paper");
+  paper.toggleAttribute("data-native-paper", Boolean(model));
+  const page = model?.sections[0];
+  if (page) {
+    paper.style.setProperty("--native-width", page.width + "pt");
+    for (const side of ["top", "right", "bottom", "left"]) paper.style.setProperty("--native-" + side, page.margins[side] + "pt");
+  }
+  get("word-design-settings").hidden = Boolean(model);
+  if (model) get("word-import-note").hidden = true;
+  get("word-source-restore").hidden = !model;
+  get("word-source-backup").hidden = !activeTab?.wordOriginal?.previous;
+  get("word-source-attach").hidden = !wordImported || Boolean(activeTab?.wordOriginal);
+}
+
+async function synchronizedWordFile(tab, doc) {
+  const native = tab.nativeWord;
+  if (!native || !doc) throw new Error("Open this Word document in Edit to synchronize its current revision.");
+  const batch = nativeWordBatch(native.baseline, doc, native.styles, native.model.fingerprint);
+  if (!batch.groups.length && !batch.edits.length && !batch.tables.length) return native.file;
+  const signature = JSON.stringify(batch);
+  if (native.pending?.signature !== signature) {
+    const response = native.file.arrayBuffer().then(bytes => request("word/page-edit", {
+      document: encodeLatexBytes(new Uint8Array(bytes)), batch,
+    })).then(result => result.blob()).catch(error => {
+      if (native.pending?.signature === signature) delete native.pending;
+      throw error;
+    });
+    native.pending = { signature, response };
+  }
+  return native.pending.response;
+}
+
+function wordDocumentState(tab) {
+  return tab === activeTab ? word.previewContent()?.[0] : tab.wordState?.view.state.doc.toJSON();
+}
+
+function wordDocumentKey(tab) {
+  return JSON.stringify(wordDocumentState(tab) ?? null);
+}
+
+async function prepareNativeSave(tab, draft) {
+  if (!tab.nativeWord) return null;
+  const state = wordDocumentState(tab);
+  const doc = JSON.stringify(state);
+  const file = await synchronizedWordFile(tab, state);
+  const record = tab.wordOriginal;
+  let html = tab.nativeWord.initialHTML, diagnostics = draft.diagnostics;
+  if (file !== tab.nativeWord.file) {
+    const response = await request("word/import", file);
+    html = await response.text();
+    diagnostics = readDiagnostics(response);
+  }
+  return { draft: { ...draft, html, diagnostics }, semantic: { doc, html },
+    replace: tab.revision > 0 && !tab.installWordSource,
+    wordOriginal: { ...record, design: "original", edited: file === record.file ? undefined : file } };
+}
 async function wordFilePreview(file, signal) {
   let preview = wordOriginalPDFs.get(file);
   if (!preview) {
@@ -343,26 +443,36 @@ async function wordFilePreview(file, signal) {
   }
   return preview;
 }
+const wordStudio = setupWordStudio({
+  current: () => activeTab,
+  goTo: page => pageView.goTo(page),
+  templates: () => templateStudio.open(),
+  family: () => bridge.show(),
+});
 const pageView = setupPageView({
-  context: () => activeTab?.kind === "word" ? { wordOriginal: activeTab.wordOriginal, canAttach: wordImported && !fileMode,
-    canUndo: wordPageUndo.has(activeTab) } : null,
-  defaultSource: original => defaultWordPageSource(original, currentWordPreviewFingerprint),
-  draftAvailable: () => pdfAvailable && !fileMode,
-  hasContent: () => word.hasContent(),
-  attachOriginal: attachOriginalWordFile,
-  editText: (selected, replacement) => changeWordPage(async file => {
-    const document = encodeLatexBytes(new Uint8Array(await file.arrayBuffer()));
-    const response = await request("word/page-edit", { document, selected, replacement });
-    return response.blob();
-  }),
-  undoText: () => changeWordPage((_file, owner) => wordPageUndo.get(owner), true),
+  onPageState: wordStudio.updatePages,
   onViewChange: scheduleSession,
-  async getPDF(source, original, signal) {
-    if (source === "original") {
-      const preview = await wordFilePreview(wordCurrentFile(original), signal);
-      return { bytes: new Uint8Array(await preview.pdf.arrayBuffer()), staticObjects: preview.staticObjects };
+  async getPDF(signal, approximate) {
+    const owner = activeTab;
+    const title = wordName.value;
+    let source;
+    if (isNativeWord(owner)) {
+      const file = owner.nativeWord ? await synchronizedWordFile(owner, wordDocumentState(owner)) : wordCurrentFile(owner.wordOriginal);
+      if (!approximate) {
+        try {
+          const preview = await wordFilePreview(file, signal);
+          return { bytes: new Uint8Array(await preview.pdf.arrayBuffer()), staticObjects: preview.staticObjects };
+        } catch (error) {
+          if (!signal.aborted) error.canApproximate = pdfAvailable && !fileMode;
+          throw error;
+        }
+      }
+      const semantic = await request("word/import", file, signal);
+      source = { html: await semantic.text(), template: null, ...wordLayout() };
     }
-    const response = await request("export", { ...richPayload(), format: "pdf", title: wordName.value }, signal);
+    if (!pdfAvailable || fileMode) throw new Error("Page View needs Chrome or Edge to render this document.");
+    if (!word.hasContent()) throw new Error("Add text in Edit to see how it fits on a page.");
+    const response = await request("export", { ...(source ?? richPayload()), format: "pdf", title }, signal);
     return { bytes: new Uint8Array(await response.arrayBuffer()) };
   },
 });
@@ -428,6 +538,7 @@ const templateStudio = setupTemplateStudio({
     const response = await request("template-studio/word-content", resource.original);
     return { html: sanitizeProjectWord(await response.text()), imported: true, diagnostics: readDiagnostics(response) };
   },
+  applyAsCopy: isNativeWord,
   async apply(tab, draft, guard) {
     if (tab.kind === "latex" && latex.building(tab.id)) throw new Error("Finish or cancel the current LaTeX build first.");
     if (durableWorkspace()) {
@@ -444,6 +555,53 @@ const templateStudio = setupTemplateStudio({
   },
 });
 get("template-studio-open").onclick = templateStudio.open;
+get("word-design-studio").onclick = templateStudio.open;
+get("word-source-attach").onclick = () => get("word-source-file").click();
+get("word-source-file").onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  try { await attachOriginalWordFile(file); }
+  catch (error) { announce(error.message, true); }
+};
+get("word-source-restore").onclick = async () => {
+  const owner = activeTab;
+  if (!isNativeWord(owner) || operationPending()) return;
+  await confirmWorkspace({
+    title: "Restore the imported Word version?",
+    text: "The original DOCX will become the current document. The current native package is kept as a recovery download.",
+    items: [], apply: "Restore imported version", destructive: true,
+    async handle() {
+      if (activeTab !== owner) throw new Error("Open the Word document before restoring it.");
+      busy = true;
+      try {
+        if (durableWorkspace() && !await workspace.flush(owner)) throw owner.error;
+        const current = await synchronizedWordFile(owner, wordDocumentState(owner));
+        const record = { ...owner.wordOriginal, edited: undefined, previous: current };
+        const response = await request("word/import", record.file);
+        const draft = { ...captureDraft("word"), html: await response.text(), diagnostics: readDiagnostics(response) };
+        if (activeTab !== owner) throw new Error("The Word document changed.");
+        if (durableWorkspace()) {
+          const saved = await documentStorage.save(owner.id, owner.kind, draft, owner.revision, owner.favorite, null, null, record, true);
+          owner.generation++;
+          workspace.adoptSaved(saved, draft);
+        } else {
+          owner.draft = draft;
+          workspace.mark(owner);
+        }
+        owner.wordOriginal = record;
+        owner.nativeWord = null;
+        attachDraft(owner);
+        await openNativeWord(owner);
+        get("history-dialog").close();
+        announce("Imported Word version restored.");
+      } finally { busy = false; updateButtons(); }
+    },
+  });
+};
+get("word-source-backup").onclick = () => {
+  if (activeTab?.wordOriginal?.previous) downloadFile(activeTab.wordOriginal.previous, safeFilename(activeTab.name + " recovery", "docx"));
+};
 get("studio-template-settings-open").onclick = () => { get("settings-dialog").close(); templateStudio.open(); };
 
 function refreshAppliedDraft(tab, record, draft) {
@@ -639,7 +797,8 @@ function captureDraft(workspace) {
   }
   if (!word.hasDraft()) return null;
   const { studioTemplate, studioMode, studioProfile } = activeTab.draft || {};
-  const html = activeTab.wordNativeHTML ??= word.toHTML();
+  const html = activeTab.nativeWord?.semantic?.doc === wordDocumentKey(activeTab) ? activeTab.nativeWord.semantic.html
+    : (activeTab.wordNativeHTML ??= word.toHTML());
   return { html, name: wordName.value.trim() || activeTab.name, template: unavailableTemplate || richTemplate.value, dirty: wordDirty,
     studioTemplate, studioMode, studioProfile,
     imported: wordImported, originalName: importedName, source: wordSource, sourceDocument: wordSourceDocument,
@@ -724,6 +883,7 @@ function clearTemplateWarning() {
 }
 
 function applyPublishing({ settings: defaults, missing }) {
+  if (isNativeWord(activeTab)) { void templateStudio.open(); return; }
   clearTemplateWarning();
   const { template, tableStyle, ...layout } = defaults;
   if (editingWord) {
@@ -1352,6 +1512,7 @@ function drawWorkspace() {
   projects.render();
   workspaceUI.render();
   bridge.render();
+  wordStudio.render();
   latex.updateDirtyFiles();
   if (activeTab) {
     const previous = get("draft-save-status").title;
@@ -1443,6 +1604,15 @@ async function activateDocument(id, { internal = false, focus = true } = {}) {
     pane.setAttribute("role", "tabpanel");
     pane.setAttribute("aria-labelledby", "open-tab-" + tab.id);
     attachDraft(tab);
+    if (tab.kind === "word" && tab.wordOriginal?.baseline && !tab.wordOriginal.design) {
+      const verified = await defaultWordPageSource(tab.wordOriginal, currentWordPreviewFingerprint);
+      if (transition !== tabTransition || activeTab !== tab) return false;
+      tab.verifiedWordDesign = verified === "original";
+    }
+    if (isNativeWord(tab) && !tab.nativeWord) {
+      await openNativeWord(tab);
+      if (transition !== tabTransition || activeTab !== tab) return false;
+    }
     studio.switchDocument();
     updateButtons();
     if (tab.kind === "word" && (tab.paged ?? tab.sessionView?.paged)) pageView.restore(tab.pageTop || tab.sessionView?.pageTop || 0);
@@ -1505,7 +1675,7 @@ async function retryLibrary() {
   await refreshLibrary();
 }
 
-async function createDocument(kind, draft = null, internal = false, originalWordFile = null) {
+async function createDocument(kind, draft = null, internal = false, originalWordFile = null, wordOriginal = null) {
   if (!internal && operationPending()) { announce("Wait for the current document action to finish."); return false; }
   if (kind === "word" && fileMode) { announce("Open MdFlow with its Windows launcher to edit Word documents.", true); return; }
   const project = activeWorkspace === "library" ? libraryProject : activeTab ? projects.assigned(activeTab.id) : null;
@@ -1524,17 +1694,18 @@ async function createDocument(kind, draft = null, internal = false, originalWord
   const preset = !draft && projects.defaultFor(project);
   const preference = preset && presetSettings(preset, id => templates.get(id));
   const tab = workspace.create(kind, preference ? { ...value, ...preference.settings } : value,
-    { projectId: project, deferSave: Boolean(originalWordFile) });
+    { projectId: project, deferSave: Boolean(originalWordFile), wordOriginal });
   if (await activateDocument(tab.id, { internal: true, focus: false })) {
     if (originalWordFile) {
       try {
-        tab.wordOriginal = originalWordRecord(originalWordFile, await currentWordPreviewFingerprint());
+        tab.wordOriginal = { ...originalWordRecord(originalWordFile, await currentWordPreviewFingerprint()), design: "original" };
       } finally {
         workspace.schedule(tab);
       }
       if (activeTab === tab) {
-        pageView.restore(0);
-        get("word-page-view").focus({ preventScroll: true });
+        mountingDocument = true;
+        try { await openNativeWord(tab); } finally { mountingDocument = false; }
+        word.focus();
         scheduleSession();
       }
     } else if (kind === "word") word.focus();
@@ -1590,6 +1761,9 @@ async function closeDocument(id) {
 async function restoreVersion(entry, backup) {
   const id = entry.documentId || workspaceIds[entry.workspace];
   if (workspace.row(id) && await activateDocument(id, { internal: true, focus: false })) {
+    if (isNativeWord(activeTab)) {
+      return createDocument("word", { ...entry.draft, name: entry.draft.name.slice(0, 140) + " (recovered copy)" }, true);
+    }
     if (!await backup()) return false;
     activeTab.draft = entry.draft;
     activeTab.markdownState = null;
@@ -1648,8 +1822,13 @@ async function libraryAction(row, action) {
     if (action === "favorite") await workspace.modify(id, "favorite", !row.favorite);
     else if (action === "duplicate") {
       const title = name.slice(0, 150) + " copy";
-      if (!rememberDrafts() && workspace.get(id)?.draft) {
-        await createDocument(row.kind, { ...structuredClone(workspace.get(id).draft), name: title });
+      const source = workspace.get(id);
+      if (!rememberDrafts() && source?.draft) {
+        const draft = source === activeTab ? captureDraft(row.kind) : source.draft;
+        const native = source.wordOriginal ? await prepareNativeSave(source, draft) : null;
+        const original = native?.wordOriginal ?? source.wordOriginal;
+        const wordPackage = original ? { ...original, previous: undefined } : null;
+        await createDocument(row.kind, { ...structuredClone(native?.draft ?? draft), name: title }, false, null, wordPackage);
       } else {
         const copy = await workspace.modify(id, "duplicate", title);
         await projects.refresh();
@@ -1713,6 +1892,7 @@ function updateWordBranding(previous = null) {
 function initializeWord(html, { name, template, imported = false, originalName = "", dirty = false, source = null, sourceDocument = null, toc = false,
   paper = "Letter", orientation = "portrait", header, footer, pageNumbers, tableStyle = "", diagnostics = {} }, state) {
   pageView.reset();
+  showNativePaper(activeTab?.nativeWord?.model);
   if (state) word.resume(state);
   else word.load(html);
   if (activeTab?.kind === "word") activeTab.wordNativeHTML = html;
@@ -1722,12 +1902,13 @@ function initializeWord(html, { name, template, imported = false, originalName =
   get("word-paper").dataset.template = richTemplate.value;
   wordDiagnostics = diagnostics && typeof diagnostics === "object" ? diagnostics : {};
   const warnings = diagnosticMessages(wordDiagnostics);
-  if (imported) warnings.unshift("The editable draft may reflow. Use Original in Page View to see the imported Word layout.");
+  if (imported) warnings.unshift("Page View shows the current document’s print layout.");
   const importNote = get("word-import-note");
   importNote.textContent = warnings.join(" ");
   importNote.hidden = !warnings.length;
   if (!state) get("word-canvas").scrollTop = 0;
   wordImported = imported;
+  showNativePaper(activeTab?.nativeWord?.model);
   importedName = originalName;
   get("open-docx-note").hidden = !originalName;
   get("open-docx-name").textContent = originalName ? originalName + " is open in Word editor." : "";
@@ -1761,71 +1942,11 @@ async function attachOriginalWordFile(file) {
   if (activeTab !== owner || owner.wordOriginal) throw new Error("The active document changed. Choose its original DOCX again.");
   const baseline = html === captureDraft("word").html && !wordDirty ? await currentWordPreviewFingerprint() : null;
   if (activeTab !== owner || owner.wordOriginal) throw new Error("The active document changed. Choose its original DOCX again.");
-  owner.wordOriginal = originalWordRecord(file, baseline);
+  owner.wordOriginal = { ...originalWordRecord(file, baseline), ...(baseline ? { design: "original" } : {}) };
+  owner.installWordSource = true;
+  if (baseline) await openNativeWord(owner);
+  else announce("The source is attached. This older draft has independent edits.", false);
   workspace.mark(owner);
-}
-
-async function changeWordPage(makeFile, undo = false) {
-  const owner = activeTab;
-  if (operationPending() || owner?.kind !== "word" || !owner.wordOriginal) throw new Error("Wait for the current document action to finish.");
-  const record = owner.wordOriginal;
-  const previousFile = wordCurrentFile(record), persist = durableWorkspace();
-  busy = true;
-  updateButtons();
-  let parked = null;
-  let mounting = false;
-  try {
-    if (persist && !await workspace.flush(owner)) throw owner.error || new Error("The Word draft could not be saved.");
-    const generation = owner.generation;
-    const guard = () => {
-      if (activeTab !== owner || owner.generation !== generation || owner.wordOriginal !== record || durableWorkspace() !== persist) {
-        throw new Error("The Word document changed during the edit. Review the page and try again.");
-      }
-    };
-    if (await defaultWordPageSource(record, currentWordPreviewFingerprint) !== "original") {
-      const attached = record.baseline === null && !wordDirty && await request("word/import", previousFile);
-      if (!attached || await attached.text() !== captureDraft("word").html) {
-        throw new Error("This document has separate Draft edits. Open the DOCX as a new tab to edit its Word pages.");
-      }
-      guard();
-    }
-    const file = await makeFile(previousFile, owner);
-    if (!file) throw new Error("No Word page edit is available to undo.");
-    const [response] = await Promise.all([request("word/import", file), wordFilePreview(file)]);
-    const html = await response.text();
-    guard();
-    const diagnostics = readDiagnostics(response);
-    const draft = { ...captureDraft("word"), html, diagnostics, dirty: true };
-    mountingDocument = mounting = true;
-    parked = word.suspend();
-    word.load(html);
-    const wordRecord = { ...record, edited: file === record.file ? undefined : file, baseline: await currentWordPreviewFingerprint() };
-    guard();
-    if (persist) {
-      const saved = await documentStorage.save(owner.id, owner.kind, draft, owner.revision, owner.favorite,
-        owner.initialProject, guard, wordRecord, true);
-      workspace.adoptSaved(saved, draft);
-      owner.initialProject = null;
-    } else {
-      owner.draft = draft;
-      workspace.mark(owner);
-    }
-    owner.wordOriginal = wordRecord;
-    owner.wordNativeHTML = html;
-    wordDirty = true;
-    wordDiagnostics = diagnostics;
-    if (undo) wordPageUndo.delete(owner);
-    else wordPageUndo.set(owner, previousFile);
-    parked.view.destroy();
-    parked = null;
-    scheduleSession();
-    announce(undo ? "Word page text restored." : "Word page text saved.");
-  } finally {
-    if (parked) word.resume(parked);
-    if (mounting) mountingDocument = false;
-    busy = false;
-    updateButtons();
-  }
 }
 
 async function openWordDraft(getHTML, details, sequence, isCurrent = () => true, originalWordFile = null) {
@@ -1920,7 +2041,7 @@ async function readFile(file) {
     return openWordDraft(() => request("word/import", file), {
       name: `${file.name.slice(0, -5).slice(0, 93)}-edited`,
       originalName: file.name,
-      template: editingWord ? richTemplate.value : wordTemplate.value,
+      template: "none",
       imported: true,
       checkServer: true,
     }, sequence, undefined, file);
@@ -1984,9 +2105,9 @@ async function exportDocument(format, extra = {}) {
   downloadLabel.textContent = "Preparing…";
   announce("");
   try {
-    if (editingWord && activeTab.wordOriginal && pageView.source() !== "draft" && ["docx", "pdf"].includes(format) &&
-      await defaultWordPageSource(activeTab.wordOriginal, currentWordPreviewFingerprint) === "original") {
-      const file = wordCurrentFile(activeTab.wordOriginal);
+    if (editingWord && activeTab.wordOriginal && ["docx", "pdf"].includes(format) && (isNativeWord(activeTab) ||
+      await defaultWordPageSource(activeTab.wordOriginal, currentWordPreviewFingerprint) === "original")) {
+      const file = activeTab.nativeWord ? await synchronizedWordFile(activeTab, wordDocumentState(activeTab)) : wordCurrentFile(activeTab.wordOriginal);
       downloadFile(format === "docx" ? file : (await wordFilePreview(file)).pdf, filename);
       return;
     }
@@ -2121,7 +2242,7 @@ async function applyImage(event) {
     const { uri, extension } = await readLocalImage(file);
     if (!imageDialog.open || version !== imageDialogVersion) return;
     if (inWord) {
-      word.insertImage(uri, alt);
+      if (!word.insertImage(uri, alt)) throw new Error("Choose an editable Word paragraph to insert this image.");
     } else {
       const target = reference ?? imagePath(file, extension, uri);
       const text = editor.state.doc.toString();
@@ -2373,6 +2494,9 @@ get("workspace-word").addEventListener("click", () => {
 });
 get("workspace-markdown").addEventListener("click", () => void openEditorKind("markdown"));
 get("workspace-latex").addEventListener("click", () => void openEditorKind("latex"));
+for (const button of document.querySelectorAll("[data-format-shortcut]")) {
+  button.addEventListener("click", () => void openEditorKind(button.dataset.formatShortcut));
+}
 get("workspace-converter").addEventListener("click", () => {
   if (!operationPending()) leaveEditor("converter");
 });
@@ -2800,6 +2924,9 @@ async function integrationExport(item, args, guard, signal) {
       if (!bytes) return integrationFailure("conflict");
       blob = new Blob([bytes], { type: "application/pdf" });
     } else blob = await (await request("latex/export", { tree: draft.latex }, signal)).blob();
+  } else if (metadata.kind === "word" && item.wordOriginal?.design === "original" && ["docx", "pdf"].includes(args.format)) {
+    const file = wordCurrentFile(item.wordOriginal);
+    blob = args.format === "docx" ? file : (await wordFilePreview(file, signal)).pdf;
   } else if (metadata.kind === "markdown" && args.format === "markdown") {
     blob = new Blob([draft.markdown], { type: "text/markdown" });
   } else {

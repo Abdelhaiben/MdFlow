@@ -8,14 +8,16 @@ import json
 import re
 from stat import S_IFMT, S_IFREG
 from uuid import uuid4
+from xml.etree.ElementTree import ParseError
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from export_options import decode_raster
 from latex_sources import import_source_zip, source_bytes, source_path, validate_tree
 from template_profiles import validate_profile
-from template_studio import analyze_latex, analyze_word
+from template_studio import CT, DOC_TYPE, WORD_LIMIT, analyze_latex, analyze_word, word_parts
 
 LIMIT = 32 * 1024 * 1024
+WORD_EXPANDED_LIMIT = 64 * 1024 * 1024
 TRANSPORT_LIMIT = LIMIT * 4 // 3 + 1024 * 1024
 MANIFEST = "manifest.json"
 MIMES = {"image/png", "image/jpeg"}
@@ -157,9 +159,10 @@ def verify_studio_resource(row, data, *, derive_tree=True):
 
 def validate_manifest(value):
     fields = {"version", "project", "documents", "presets", "templates", "assets"}
-    if (not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] not in (1, 2, 3)
-            or (value.keys() - {"studioTemplates"} if value["version"] == 3 else value.keys()) !=
-            (fields | {"families"} if value["version"] == 3 else fields)):
+    if (not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] not in (1, 2, 3, 4)
+            or (value.keys() - {"studioTemplates"} if value["version"] >= 3 else value.keys()) !=
+            (fields | {"families", "wordDocuments"} if value["version"] == 4 else
+             fields | {"families"} if value["version"] == 3 else fields)):
         raise ValueError("This MdFlow archive format or version is unsupported.")
     project, records, presets, templates, assets = (value[key] for key in ("project", "documents", "presets", "templates", "assets"))
     if (not isinstance(project, dict) or project.keys() != {"id", "name", "defaultPreset"}
@@ -217,9 +220,11 @@ def validate_manifest(value):
 
     if value["version"] == 2 and not has_latex:
         raise ValueError("This MdFlow archive version requires a LaTeX document.")
-    if value["version"] == 3:
+    if value["version"] >= 3:
         validate_families(value["families"], records)
         validate_studio_rows(value.get("studioTemplates", []), records, project)
+    if value["version"] == 4:
+        word_hashes(value)
     preset_ids = set()
     for preset in presets:
         if (not isinstance(preset, dict) or not identifier(preset.get("id")) or preset["id"] in preset_ids
@@ -243,6 +248,42 @@ def validate_manifest(value):
             used.add(logo)
     if used != assets.keys():
         raise ValueError("The archive contains unrelated images.")
+
+
+def word_hashes(manifest):
+    rows = manifest["wordDocuments"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
+        raise ValueError("Invalid native Word document list.")
+    eligible = {row["id"] for row in manifest["documents"] if row["kind"] == "word"}
+    seen, hashes = set(), set()
+    for row in rows:
+        if (not isinstance(row, dict) or row.keys() != {"id", "filename", "original", "current", "baseline", "design"}
+                or not identifier(row["id"]) or row["id"] not in eligible or row["id"] in seen
+                or not isinstance(row["filename"], str) or not re.fullmatch(r'[^/\\:\x00-\x1f]{1,250}\.docx', row["filename"], re.I)
+                or row["design"] not in (None, "original")
+                or not all(isinstance(row[key], str) and HASH.fullmatch(row[key]) for key in ("original", "current"))
+                or row["baseline"] is not None and (not isinstance(row["baseline"], str) or not HASH.fullmatch(row["baseline"]))):
+            raise ValueError("Invalid native Word document metadata.")
+        seen.add(row["id"])
+        hashes.update((row["original"], row["current"]))
+    return hashes
+
+
+def verify_word_resource(blob, digest, expanded):
+    if len(blob) > WORD_LIMIT or sha256(blob).hexdigest() != digest:
+        raise ValueError("A native Word package exceeds 10 MB or failed its checksum.")
+    with ZipFile(BytesIO(blob)) as package:
+        expanded += sum(entry.file_size for entry in package.infolist())
+    if expanded > WORD_EXPANDED_LIMIT:
+        raise ValueError("The native Word packages exceed 64 MB after unpacking. Export the documents as DOCX files.")
+    try:
+        _, xml, _, _ = word_parts(blob)
+    except ParseError as error:
+        raise ValueError("A native Word package contains malformed XML.") from error
+    if not any(row.get("PartName") == "/word/document.xml" and row.get("ContentType") == DOC_TYPE
+               for row in xml["[Content_Types].xml"] if row.tag == CT + "Override"):
+        raise ValueError("A native Word archive entry must be a regular DOCX.")
+    return expanded
 
 
 def pack_project(payload):
@@ -275,10 +316,27 @@ def pack_project(payload):
                 raise ValueError("Invalid Template Studio package.")
             studio.append({key: item[key] for key in ("template", "filename")})
     manifest = {**payload, "templates": templates, "assets": {digest: mime for digest, (_, mime) in files.items()}}
+    word_payload = manifest.pop("wordPackages", {})
     if "studioTemplates" in payload:
         manifest["studioTemplates"] = studio
     validate_manifest(manifest)
+    expected = word_hashes(manifest) if manifest["version"] == 4 else set()
+    if not isinstance(word_payload, dict) or word_payload.keys() != expected:
+        raise ValueError("The native Word packages do not match the archive.")
+    word, expanded = {}, 0
     total = 0
+    for digest, encoded in word_payload.items():
+        if not isinstance(encoded, str) or len(encoded) > (WORD_LIMIT + 2) // 3 * 4:
+            raise ValueError("A native Word package exceeds 10 MB.")
+        try:
+            blob = base64.b64decode(encoded, validate=True)
+        except Base64Error as error:
+            raise ValueError("Invalid native Word package.") from error
+        total += len(blob)
+        if total > LIMIT:
+            raise ValueError("The project archive exceeds 32 MB. Export its native Word documents as DOCX files.")
+        expanded = verify_word_resource(blob, digest, expanded)
+        word[digest] = blob
     for row, item in zip(studio, payload.get("studioTemplates", [])):
         try:
             blob = base64.b64decode(item["original"], validate=True)
@@ -293,7 +351,7 @@ def pack_project(payload):
         native[key] = blob
     body = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(body) + total + sum(len(data) for data, _ in files.values()) > LIMIT:
-        raise ValueError("A project archive can contain up to 32 MB of expanded data.")
+        raise ValueError("A project archive can contain up to 32 MB. Export large native Word documents as DOCX files.")
     target = BytesIO()
     with ZipFile(target, "w", ZIP_DEFLATED, compresslevel=3) as archive:
         archive.writestr(MANIFEST, body)
@@ -301,6 +359,8 @@ def pack_project(payload):
             archive.writestr(asset_path(digest), data, compress_type=ZIP_STORED)
         for digest, blob in sorted(native.items()):
             archive.writestr(studio_path(digest), blob, compress_type=ZIP_STORED)
+        for digest, blob in sorted(word.items()):
+            archive.writestr("word/" + digest, blob, compress_type=ZIP_STORED)
     if target.tell() > LIMIT:
         raise ValueError("The project archive exceeds the 32 MB file limit.")
     return target.getvalue()
@@ -313,27 +373,30 @@ def unpack_project(data):
         entries = archive.infolist()
         names = set()
         expanded = 0
-        if len(entries) > 713:
+        if len(entries) > 1113:
             raise ValueError("The archive has too many entries.")
         for entry in entries:
             name = entry.orig_filename
             if (name in names or name != entry.filename
-                    or name != MANIFEST and not re.fullmatch(r"(?:assets|templates)/[0-9a-f]{64}", name)
+                    or name != MANIFEST and not re.fullmatch(r"(?:assets|templates|word)/[0-9a-f]{64}", name)
                     or S_IFMT(entry.external_attr >> 16) not in (0, S_IFREG)
                     or entry.flag_bits & 1 or entry.compress_type not in (ZIP_DEFLATED, ZIP_STORED)):
                 raise ValueError("The archive contains an unsafe or unexpected entry.")
             names.add(name)
             expanded += entry.file_size
             if (expanded > LIMIT or name.startswith("assets/") and entry.file_size > 16 * 1024 * 1024
-                    or name.startswith("templates/") and entry.file_size > 24 * 1024 * 1024):
+                    or name.startswith("templates/") and entry.file_size > 24 * 1024 * 1024
+                    or name.startswith("word/") and entry.file_size > WORD_LIMIT):
                 raise ValueError("The archive exceeds its expanded size limit.")
         if MANIFEST not in names:
             raise ValueError("The archive has no manifest.")
         manifest = read_json(archive.read(MANIFEST))
         validate_manifest(manifest)
+        word = word_hashes(manifest) if manifest["version"] == 4 else set()
         studio = manifest.get("studioTemplates", [])
         if names != {MANIFEST, *(asset_path(digest) for digest in manifest["assets"]),
-                     *(studio_path(row["template"]["sourceFingerprint"]) for row in studio)}:
+                     *(studio_path(row["template"]["sourceFingerprint"]) for row in studio),
+                     *("word/" + digest for digest in word)}:
             raise ValueError("The archive does not match its manifest.")
         assets = {}
         for digest, mime in manifest["assets"].items():
@@ -355,4 +418,12 @@ def unpack_project(data):
             output_budget += len(row["original"]) + len(json.dumps(row.get("tree", {}), ensure_ascii=False).encode("utf-8"))
             if output_budget > 64 * 1024 * 1024:
                 raise ValueError("The decoded project template sources exceed their import limit.")
+        if word:
+            expanded = 0
+            packages = {}
+            for digest in sorted(word):
+                blob = archive.read("word/" + digest)
+                expanded = verify_word_resource(blob, digest, expanded)
+                packages[digest] = base64.b64encode(blob).decode("ascii")
+            manifest["wordPackages"] = packages
         return manifest

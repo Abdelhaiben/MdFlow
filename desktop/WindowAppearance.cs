@@ -52,9 +52,9 @@ internal sealed partial class WindowAppearance
     {
         var highContrast = SystemInformation.HighContrast;
         var dark = !highContrast && (theme == "dark" || theme == "system" && SystemDark());
-        var ground = highContrast ? SystemColors.Window : Rgb(dark ? 0x101217 : 0xeef1f5);
+        var ground = highContrast ? SystemColors.Window : Rgb(dark ? 0x0b1422 : 0xedf3f9);
         var ink = highContrast ? SystemColors.WindowText : Rgb(dark ? 0xf1f3f7 : 0x18202c);
-        var control = highContrast ? SystemColors.Control : Rgb(dark ? 0x202630 : 0xf6f8fb);
+        var control = highContrast ? SystemColors.Control : Rgb(dark ? 0x101d2e : 0xf1f6fd);
         window.BackColor = editor.DefaultBackgroundColor = ground;
         startup.SetColors(ground, ink, control, dark, solid, highContrast);
         if (!window.IsHandleCreated) return;

@@ -259,7 +259,8 @@ async function verifyBulkActions(storage) {
   const project = (await storage.listProjects()).projects[0];
   const original = { version: 1, name: "original.docx", file: new Blob(["original package"]), baseline: "a".repeat(64) };
   await storage.save("original-page-fixture", "word", { html: "<p>Original</p>", imported: true }, 0, false, project.id, null, original);
-  assert(!(await storage.readProject(project.id)).documents.some(row => Object.hasOwn(row, "wordOriginal")), "Project archives exclude original package bytes.");
+  equal(await (await storage.readProject(project.id)).wordOriginals.get("original-page-fixture").file.text(),
+    "original package", "The archive snapshot includes the native source");
   checks.push("project membership, presets, atomic archive import, rollback, bulk actions, and original Word attachment scope");
 }
 
@@ -289,7 +290,8 @@ async function verifyReload(storage) {
   let version = await storage.update(originalId, "word", { ...fixture.draft, html: "<p>Edited</p>" }, fixture.metadata.revision);
   fixture = await storage.resolve(originalId);
   equal(fixture.wordOriginal.baseline, "a".repeat(64), "Edits preserve the original Word baseline");
-  const native = { ...fixture.wordOriginal, edited: new Blob(["edited package"]), baseline: "b".repeat(64) };
+  const native = { ...fixture.wordOriginal, design: "original", edited: new Blob(["edited package"]),
+    previous: fixture.wordOriginal.file, baseline: "b".repeat(64) };
   const nativeDraft = { ...fixture.draft, html: "<p>Native edit</p>" };
   await rejects(storage.save(originalId, "word", nativeDraft, version.revision - 1, false, null, null, native, true), "ConflictError");
   assert(!(await storage.resolve(originalId)).wordOriginal.edited, "A stale native edit leaves both sources unchanged");
@@ -297,9 +299,17 @@ async function verifyReload(storage) {
   const savedNative = await storage.resolve(originalId);
   equal(await savedNative.wordOriginal.file.text(), "original package", "A native edit retains the source file");
   equal(await savedNative.wordOriginal.edited.text(), "edited package", "A native edit stores the matching Word package");
+  equal(await savedNative.wordOriginal.previous.text(), "original package", "Native undo survives in the same revision");
+  equal(savedNative.wordOriginal.design, "original", "Native design stays distinct from template settings");
   equal(savedNative.draft.html, nativeDraft.html, "The editable draft is updated in the same revision");
   const duplicate = await storage.duplicate(originalId, "Editable copy", version.revision);
-  assert(!(await storage.resolve(duplicate.id)).wordOriginal, "Draft duplicates exclude the original package");
+  const nativeCopy = await storage.resolve(duplicate.id);
+  equal(await nativeCopy.wordOriginal.file.text(), "original package", "The duplicate can restore the imported DOCX");
+  equal(await nativeCopy.wordOriginal.edited.text(), "edited package", "The duplicate includes the current native revision");
+  equal(nativeCopy.wordOriginal.previous, undefined, "A duplicate starts its own recovery history");
+  await storage.save(duplicate.id, "word", { ...nativeCopy.draft, html: "<p>Different copy</p>" },
+    duplicate.revision, false, null, null, { ...nativeCopy.wordOriginal, edited: new Blob(["copy package"]) }, true);
+  equal(await (await storage.resolve(originalId)).wordOriginal.edited.text(), "edited package", "Changing the duplicate preserves the source revision");
   await storage.remove(originalId, version.revision);
   const originalKey = "word-original:" + originalId;
   const originals = () => openTransaction(["document-state"], "readonly");
@@ -315,6 +325,7 @@ async function verifyReload(storage) {
     equal(await storage.read(originalId), null, "Saving the draft and the original Word file is atomic");
   } finally { IDBObjectStore.prototype.add = add; }
   await storage.save(originalId, "word", fixture.draft, 0, false, null, null, newOriginal);
+  await storage.moveToProject(duplicate.id, catalog.projects[0].id);
 
   const active = await storage.read(workspaceIds.markdown);
   const draft = latexStarter("article");
@@ -324,8 +335,26 @@ async function verifyReload(storage) {
   await storage.storeVersions([{ id: "latex-history", date: 5000, reason: "Before moving a TeX file",
     documentId: source.id, workspace: "latex", draft }]);
   const imported = await storage.readProject(catalog.projects[0].id);
+  const projectCount = (await storage.listProjects()).projects.length;
+  const documentCount = (await storage.listMetadata()).length;
+  IDBObjectStore.prototype.add = function (value, key) {
+    if (this.name === "document-state" && key?.startsWith("word-original:")) {
+      throw new DOMException("Simulated interruption", "AbortError");
+    }
+    return add.apply(this, arguments);
+  };
+  try { await rejects(storage.importProject(imported, imported.assets), "AbortError"); }
+  finally { IDBObjectStore.prototype.add = add; }
+  equal((await storage.listProjects()).projects.length, projectCount, "Native package failure rolls back the new project");
+  equal((await storage.listMetadata()).length, documentCount, "Native package failure rolls back the imported documents");
   const copy = await storage.importProject(imported, imported.assets);
   const snapshot = await storage.readProject(copy.id);
+  const copiedWord = snapshot.documents.find(row => row.name === "Editable copy");
+  assert(copiedWord && copiedWord.id !== duplicate.id, "Native archive import assigns an independent document ID");
+  const importedWord = await storage.resolve(copiedWord.id);
+  equal(await importedWord.wordOriginal.file.text(), "original package", "Archive import restores the original Word package");
+  equal(await importedWord.wordOriginal.edited.text(), "copy package", "Archive import restores the current Word package");
+  equal(importedWord.draft.html, "<p>Different copy</p>", "Archive import restores the matching semantic projection");
   const copied = snapshot.documents.find(row => row.kind === "latex");
   const copiedDraft = (await storage.resolve(copied.id)).draft;
   equal(copiedDraft.latex, { ...draft.latex, imported: true }, "The archive must preserve the source tree and require trust on compile");
@@ -341,6 +370,7 @@ async function verifyReload(storage) {
   const familyMember = await verifyBridge(storage);
   await storage.purge();
   equal(await request((await originals()).objectStore("document-state").get(originalKey)), undefined, "Remember Draft purge removes original Word files");
+  equal(await request((await originals()).objectStore("document-state").get("word-original:" + copiedWord.id)), undefined, "Remember Draft purge removes archived Word files");
   equal(await storage.familyFor(familyMember), null, "Purge removes Bridge reverse lookups");
   equal((await storage.listStudioTemplates(null)).map(item => item.name), ["Personal paper"], "Purge preserves personal templates");
   const disabled = createDocumentStorage({ canPersist: () => false });

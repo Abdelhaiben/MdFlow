@@ -78,6 +78,10 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
   const libraryList = get("library-list");
   const search = get("library-search");
   const sort = get("library-sort");
+  const collectionBar = get("library-projects");
+  const workspace = get("library-workspace");
+  let kind = "";
+  let collectionKey;
   let libraryState = "loading";
   let libraryKey;
   let tabKey;
@@ -92,6 +96,49 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
   const detail = get("library-detail");
   const detailsOpen = get("library-detail-open");
   const detailQuery = matchMedia("(max-width: 840px)");
+
+  const typeButtons = [...get("library-type-filter").querySelectorAll("button")];
+  for (const button of typeButtons) button.onclick = () => {
+    kind = button.dataset.libraryType;
+    for (const item of typeButtons) item.setAttribute("aria-pressed", String(item === button));
+    drawLibrary();
+  };
+  const displays = [...get("library-display").querySelectorAll("button")];
+  for (const button of displays) button.onclick = () => {
+    workspace.dataset.display = button.dataset.libraryDisplay;
+    for (const item of displays) item.setAttribute("aria-pressed", String(item === button));
+  };
+  get("project-new-document").onclick = create;
+  get("project-open-file").onclick = () => get("file").click();
+  get("project-presets").onclick = () => get("presets-manage").click();
+
+  function renderCollections(collections, total, visible) {
+    collectionBar.hidden = !visible;
+    if (!visible) return;
+    const counts = new Map();
+    for (const row of model.rows()) {
+      const id = projectFor(row.id)?.id;
+      if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    const cards = [{ id: null, name: "All documents", count: total },
+      ...collections.map(project => ({ ...project, count: counts.get(project.id) || 0 }))];
+    const key = JSON.stringify(cards);
+    if (key === collectionKey) return;
+    collectionKey = key;
+    const focused = document.activeElement?.closest(".library-collection")?.dataset.collection;
+    collectionBar.replaceChildren(...cards.map(({ id, name, count }) => {
+      const card = button("", "library-collection", () => scope(id ? "project" : "all", id));
+      card.dataset.collection = id || "";
+      if (!id) card.setAttribute("aria-current", "page");
+      const mark = node("span", "library-collection-icon");
+      mark.innerHTML = icon(id ? "folder" : "library");
+      const title = node("span", "library-collection-title");
+      title.append(node("strong", "", name), node("small", "", count + (count === 1 ? " document" : " documents")));
+      card.append(mark, title);
+      return card;
+    }));
+    if (focused !== undefined) collectionBar.querySelector('[data-collection="' + CSS.escape(focused) + '"]')?.focus();
+  }
 
   function syncSelection() {
     selectionButton.setAttribute("aria-pressed", String(selectionMode));
@@ -306,15 +353,16 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
 
   function drawLibrary() {
     if (get("library-workspace").hidden) return;
-    const { view, project, projectIds } = current();
-    const filter = { view, projectIds, search: search.value, sort: sort.value };
+    const { view, project, projectIds, collections, preset } = current();
+    const filter = { view, projectIds, kind, search: search.value, sort: sort.value };
     const rows = selectDocuments(model.rows(), filter);
-    const key = JSON.stringify([libraryState, filter.view, filter.search, filter.sort, project, rows, durable(),
+    renderCollections(collections, model.rows().length, view === "all" && libraryState === "ready");
+    const key = JSON.stringify([libraryState, filter.view, filter.search, filter.sort, kind, project, preset, rows, projectIds?.size, durable(),
       rows.map(row => [projectFor(row.id)?.name, model.get(row.id)?.status])]);
     if (key === libraryKey) return;
     libraryKey = key;
     visibleRows = rows;
-    const nextFilter = JSON.stringify([filter.view, filter.search.trim(), project?.id]);
+    const nextFilter = JSON.stringify([filter.view, filter.search.trim(), kind, project?.id]);
     if (nextFilter !== filterKey) {
       const cleared = selection.size > 0;
       selectionMode = false;
@@ -327,6 +375,15 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
     const previous = document.activeElement?.closest("[data-row]")?.dataset.row;
     const previousAction = document.activeElement?.dataset.libraryAction;
     get("library-title").textContent = project?.name || headings[view] || headings.all;
+    get("library-heading-symbol").setAttribute("href", "#i-" + (project ? "folder" : view === "favorites" ? "star" : view === "recent" ? "history" : "library"));
+    get("library-subtitle").textContent = project ? "Project workspace" :
+      view === "favorites" ? "Documents you’ve starred." : view === "recent" ? "Documents edited in the last seven days." : "Browse and organize your documents.";
+    get("project-actions").hidden = get("project-summary").hidden = !project;
+    if (project) {
+      const count = projectIds.size;
+      get("project-document-count").textContent = count + (count === 1 ? " document" : " documents");
+      get("project-active-preset").textContent = preset ? "Default preset · " + preset.name : "No default preset";
+    }
     get("library-location").textContent = get("library-title").textContent;
     get("library-count").textContent = libraryState !== "ready" ? "" : rows.length + (rows.length === 1 ? " document" : " documents");
     const state = get("library-state");
@@ -339,9 +396,9 @@ export function setupWorkspaceUI({ model, current, open, close, action, create, 
       const iconBox = node("div", "library-empty-icon");
       iconBox.innerHTML = icon("library");
       content.push(iconBox);
-      if (filter.search.trim()) {
+      if (filter.search.trim() || kind) {
         content.push(node("h2", "", "No matching documents"),
-          button("Clear search", "button button-outline", () => { search.value = ""; drawLibrary(); search.focus(); }));
+          button("Clear filters", "button button-outline", () => { search.value = ""; typeButtons[0].click(); search.focus(); }));
       } else if (project) {
         content.push(node("h2", "", "This project is empty"),
           node("p", "", "Create a document here or select documents in the library to move them into this project."),

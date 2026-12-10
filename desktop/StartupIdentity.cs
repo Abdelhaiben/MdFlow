@@ -68,11 +68,11 @@ internal sealed partial class StartupIdentity : Control
         var t = allowsMotion && loading ? Math.Min(1, elapsed.Elapsed.TotalMilliseconds / Duration) : 1;
         var travel = (float)Math.Pow(1 - t, 3);
 
-        var edge = highContrast ? SystemColors.WindowText : Rgb(dark ? 0x6e9ccd : 0x7899c2);
-        var ink = highContrast ? SystemColors.WindowText : Rgb(dark ? 0xb9d7ff : 0x275f9d);
-        var back = highContrast ? SystemColors.Window : Rgb(dark ? 0x21364f : 0xd5e5f8);
-        var middle = highContrast ? SystemColors.Window : Rgb(dark ? 0x304968 : 0xe0edfc);
-        var front = highContrast ? SystemColors.Window : Rgb(dark ? 0x273b54 : 0xf9fcff);
+        var edge = highContrast ? SystemColors.WindowText : Rgb(dark ? 0x7dcfff : 0x2a65c9);
+        var ink = highContrast ? SystemColors.WindowText : Rgb(dark ? 0xe6f7ff : 0x15458c);
+        var back = highContrast ? SystemColors.Window : Rgb(dark ? 0x163957 : 0xabcdf7);
+        var middle = highContrast ? SystemColors.Window : Rgb(dark ? 0x1c53a1 : 0xc7defb);
+        var front = highContrast ? SystemColors.Window : Rgb(dark ? 0x2464e8 : 0xf9fcff);
         if (!solid && !highContrast)
         {
             back = Color.FromArgb(180, back);

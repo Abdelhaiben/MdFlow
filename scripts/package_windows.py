@@ -27,7 +27,7 @@ PANDOC_SHA256 = "c97542f2800f446e788d9f74237856d995421ad1bb3cc8324286840c5f272d3
 
 APP_FILES = (
     "ai_providers.py", "ai_studio.py", "bridge_conversion.py", "template_studio.py",
-    "app.py", "export_options.py", "latex_compiler.py", "latex_sources.py", "markdown_math.py", "pdf_text.py", "project_archive.py", "template_profiles.py", "updates.py", "update_install.py", "word_conversion.py", "word_layout.py", "word_page_edit.py",
+    "app.py", "export_options.py", "latex_compiler.py", "latex_sources.py", "markdown_math.py", "pdf_text.py", "project_archive.py", "template_profiles.py", "updates.py", "update_install.py", "word_conversion.py", "word_layout.py", "word_native.py", "word_page_edit.py",
     "resources/convert-word.ps1", "resources/local-content.lua", "resources/templates/reference.docx",
     "resources/templates/reference-business.docx", "resources/templates/reference-academic.docx",
     "web/index.html", "web/styles.css", "web/document.css", "web/editor.bundle.js", "web/appearance.js", "web/icon.svg",

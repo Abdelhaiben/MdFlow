@@ -29,6 +29,8 @@ Agent integrations add a scoped Windows local API, CLI, MCP over stdio, Chromium
 
 Cross-format automatic merges, native Word cover and multisection reproduction, and broader LaTeX macro-aware Visual editing remain follow-on work. See [Bridge architecture](ARCHITECTURE.md#mdflow-bridge) and the [verification report](BRIDGE-VERIFICATION.md).
 
-Regular DOCX imports now open in the original Word print layout. The editable draft remains available in Page View, and earlier imports can attach their original DOCX without replacing draft content.
+Native Word Edit projects formatting from the current DOCX into the shared editor and saves supported text and formatting changes back to the package. Page View is the read-only print reference. Fields, equations and other complex Word objects remain protected. [Support and boundaries](UNIFIED-WORD-EDITING.md)
 
-Word Page View supports direct text replacements in the DOCX while retaining its formatting and package resources. Editing fields, equations and other Word objects remains future work.
+Unified Studio makes common Word controls visible, adds an optional Inspector and connects zoom and navigation to the current Page View. Version 4 project archives and native Word duplicates retain both the current native package and the imported original.
+
+Phase 7 adds a shared navy and light desktop identity, a continuous navigation shell, project collections, document-type filters and a grid view. Editor panes, Word Page View, Template Studio, Converter, settings and reviews use the same surface and control styles.

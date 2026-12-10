@@ -636,6 +636,14 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const date = Date.now();
       const copy = await writeDocument(store, { ...validateDocument(current), schema: documentSchemaFor(current.kind), favorite: false,
         id: crypto.randomUUID(), name, revision: 1, createdAt: date, updatedAt: date });
+      if (current.kind === "word") {
+        const native = await result(store(state).get(wordOriginalKey(id)));
+        if (native !== undefined) {
+          if (!validWordOriginal(native)) throw dataError("The native Word document could not be copied.");
+          const { previous, ...source } = native;
+          await result(store(state).add(source, wordOriginalKey(copy.id)));
+        }
+      }
       const catalog = await projectCatalog(store);
       if (Object.hasOwn(catalog.assignments, id)) {
         setAssignment(catalog, copy.id, catalog.assignments[id]);
@@ -876,6 +884,14 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
       const members = Object.entries(catalog.assignments).filter(([, projectId]) => projectId === id);
       if (members.length > 200) throw dataError("An archive can include up to 200 documents.");
       const records = await Promise.all(members.map(([document]) => result(store(documents).get(document))));
+      const wordOriginals = new Map();
+      for (const row of records) {
+        if (row.kind !== "word") continue;
+        const native = await result(store(state).get(wordOriginalKey(row.id)));
+        if (native === undefined) continue;
+        if (!validWordOriginal(native)) throw dataError("A native Word package could not be read.");
+        wordOriginals.set(row.id, native);
+      }
       const files = await collectAssets(store, records);
       for (const [hash, file] of files) {
         if (!file) throw dataError("An image is missing. Restore it before exporting this project.");
@@ -908,7 +924,7 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
         }
       }
       if (selected.size) throw dataError("A document's template package is unavailable.");
-      return { project, documents: records, presets, assets: files, families: [...families.values()], studioTemplates, templates: Object.fromEntries(
+      return { project, documents: records, presets, assets: files, families: [...families.values()], studioTemplates, wordOriginals, templates: Object.fromEntries(
         [...references].filter(key => Object.hasOwn(templates, key)).map(key => [key, templates[key]])) };
     });
   }
@@ -955,6 +971,10 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
         details, references: row.references, assetIds: row.assetIds };
     });
     const originalRecords = new Map(archive.documents.map(row => [row.id, row]));
+    const wordOriginals = archive.wordOriginals ?? new Map();
+    for (const [id, source] of wordOriginals) {
+      if (originalRecords.get(id)?.kind !== "word" || !validWordOriginal(source)) throw dataError("Invalid native Word archive entry.");
+    }
     const mappedRecords = new Map(copies.map(row => [row.id, row]));
     const importedMembers = new Set(), familyIds = new Set(), families = [];
     for (const family of archive.families ?? []) {
@@ -996,6 +1016,7 @@ export function createDocumentStorage({ canPersist = () => true } = {}) {
         await writeDocument(store, row);
         setAssignment(catalog, row.id, project.id);
       }
+      for (const [id, source] of wordOriginals) await result(store(state).add(source, wordOriginalKey(newIds.get(id))));
       for (const family of families) await writeFamily(store, family);
       return project;
     });

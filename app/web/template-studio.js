@@ -37,7 +37,8 @@ function latexDraft(template, resource, draft, mode, content, keepExample, repla
   return { ...draft, name: draft?.name || template.name, latex, studioTemplate: template.id, studioMode: mode };
 }
 
-export function setupTemplateStudio({ request, storage, current, capture, project, projectEnabled, available, create, apply, report, importWord, download }) {
+export function setupTemplateStudio({ request, storage, current, capture, project, projectEnabled, available, create, apply, applyAsCopy = () => false,
+  report, importWord, download }) {
   const dialog = get("dialog"), file = get("file"), review = get("review"), settings = get("settings");
   const library = get("library"), name = get("name"), status = get("status"), scope = get("scope");
   let chosen = null, working = false, revision = 0, proposal = null;
@@ -280,9 +281,11 @@ export function setupTemplateStudio({ request, storage, current, capture, projec
     }
     const template = chosen.template;
     const crossFormat = action === "apply" && tab.kind !== template.kind;
-    proposal = { action, tab, generation: tab?.generation, crossFormat };
+    const copy = action === "apply" && applyAsCopy(tab);
+    proposal = { action, tab, generation: tab?.generation, crossFormat, copy };
     const native = !crossFormat && get("mode").value === "native";
     get("apply-copy").textContent = action === "new" ? "Create a new document with this template."
+      : copy ? "Create a styled copy from the editable Word content. The copy may omit layout and objects held in the original Word package."
       : crossFormat ? "Only portable design settings are applied. Review the result in the destination editor."
       : native && template.kind === "latex" ? "Review the new preamble and body. Existing source files are kept. Package and class changes can affect compilation."
       : native && template.kind === "word" ? "The Word preview uses the extracted profile. DOCX export uses the validated native layout. Your existing body, including any cover content, is kept."
@@ -297,7 +300,7 @@ export function setupTemplateStudio({ request, storage, current, capture, projec
     get("replace-cover").checked = false;
     get("apply-source").hidden = !native || template.kind !== "latex";
     get("apply-source-text").textContent = !get("apply-source").hidden ? latexMain(chosen.resource.tree).data : "";
-    get("confirm").textContent = action === "new" ? "Create document" : "Apply template";
+    get("confirm").textContent = action === "new" ? "Create document" : copy ? "Create styled copy" : "Apply template";
     get("proposal").hidden = false;
     renderSourceProposal();
     get("confirm").focus();
@@ -320,7 +323,7 @@ export function setupTemplateStudio({ request, storage, current, capture, projec
 
   async function applyProposal() {
     if (!proposal || !chosen) return;
-    const { action, tab, generation, crossFormat } = proposal;
+    const { action, tab, generation, crossFormat, copy } = proposal;
     const template = await configured();
     const kind = action === "apply" ? tab.kind : template.kind;
     const mode = crossFormat ? "profile" : template.mode;
@@ -340,10 +343,13 @@ export function setupTemplateStudio({ request, storage, current, capture, projec
     const saved = await persistApplication(template);
     draft.studioTemplate = saved.id;
     assertCurrent();
-    if (action === "apply") await apply(tab, draft, assertCurrent);
+    if (copy) {
+      const styled = { ...draft, name: draft.name.slice(0, 135) + " (styled copy)", imported: false, originalName: undefined };
+      if (!await create(kind, styled)) throw new Error("The styled copy could not be opened.");
+    } else if (action === "apply") await apply(tab, draft, assertCurrent);
     else if (!await create(kind, draft)) throw new Error("The new document could not be opened.");
     dialog.close();
-    report(action === "apply" ? "Template applied." : "Document created from template.");
+    report(action === "apply" && !copy ? "Template applied." : "Document created from template.");
   }
 
   async function open() {

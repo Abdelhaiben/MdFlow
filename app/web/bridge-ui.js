@@ -135,10 +135,11 @@ export function setupBridge({ storage, workspace, active, capture, durable, avai
 
   async function readTab(id) {
     const tab = workspace.get(id);
-    if (tab?.draft) return { tab, draft: tab === active() ? capture(tab.kind) : tab.draft, revision: tab.revision, generation: tab.generation };
+    if (tab?.draft) return { tab, wordOriginal: tab.wordOriginal, draft: tab === active() ? capture(tab.kind) : tab.draft,
+      revision: tab.revision, generation: tab.generation };
     const value = await storage.resolve(id);
     if (!value) throw new Error("That linked version is unavailable.");
-    return { draft: value.draft, revision: value.metadata.revision, missingAssets: value.missingAssets };
+    return { draft: value.draft, wordOriginal: value.wordOriginal, revision: value.metadata.revision, missingAssets: value.missingAssets };
   }
 
   function drawDiff(before, after) {
@@ -229,7 +230,9 @@ export function setupBridge({ storage, workspace, active, capture, durable, avai
       let applyProblem;
       if (target && kind === "word") {
         proposal.html = converted.html;
-        if (/mdword-(?:page-break|callout|paragraph|shade|border|fill|color)/.test(target.draft.html)) {
+        if (target.wordOriginal?.design === "original" || target.tab?.verifiedWordDesign) {
+          applyProblem = "This Word document uses its original package. Open it to merge text or save a separate copy.";
+        } else if (/mdword-(?:page-break|callout|paragraph|shade|border|fill|color)/.test(target.draft.html)) {
           applyProblem = "This Word draft has local formatting or page breaks that require a manual merge. Save a separate copy or open Word to merge.";
         }
       }

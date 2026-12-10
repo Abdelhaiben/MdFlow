@@ -28,7 +28,7 @@ Projects use a versioned catalog in the existing document state store. Membershi
 
 A publishing preset combines a built-in or custom template with the existing export fields. Applying it copies the chosen settings into a document. A project default supplies settings for new drafts. Imported archive templates receive new IDs and remain available to imported documents. Missing templates fall back to Modern with a warning.
 
-A `.mdflow` archive is a ZIP with a versioned manifest and content-addressed PNG/JPEG files, including template logos. The loopback server validates the archive without extracting entries. The frontend validates canonical records and sanitizes imported Word HTML before the storage service commits the project, documents, assets, presets, and templates in one transaction. Import assigns fresh IDs and leaves the original project intact.
+A `.mdflow` archive is a ZIP with a versioned manifest and content-addressed resources. Version 4 adds original and current DOCX packages for native Word records. Each unique package has one hash-addressed ZIP entry. The loopback server validates both archive layers without extracting entries. The frontend validates records and checks asset and package hashes before the storage service commits documents, Word attachments, assets, presets, families and templates in one transaction. Import assigns fresh IDs and leaves the original project intact.
 
 [Design](DESIGN.md) describes the production interface. [History](history/README.md) links the decisions and verification behind the storage and workspace.
 
@@ -60,11 +60,13 @@ The [family switcher](../app/web/bridge-ui.js) opens the same workspace tabs use
 
 Original Word preview uses a temporary read-only package rendered by desktop Word and displayed with the existing PDF.js asset. Preview retains original page markup and can show supported legacy embedded objects from their cached pictures after dropping active payloads. Unsupported content routes to the labeled design sample. Downloading an unchanged copy reads the original package directly and preserves its bytes.
 
-Regular DOCX imports reuse the Word renderer in Page View. An original package and its initial editor content and layout fingerprint live under the document ID in document state. Saving the original and the editable draft is atomic. Remember Draft gives the original the same local lifetime as its document. The browser caches completed previews in session memory. Archives and duplicates carry the editable draft. An older import can attach a local original for reference.
-
-Page View uses a selectable PDF text layer. Applying a text edit modifies the unique matching body range in the native DOCX. The patch retains the paragraph and run properties and copies all other package parts verbatim. The updated DOCX must render successfully before a revision-checked transaction saves it alongside the updated draft. The imported file remains available in the document record and Word and PDF export use the latest native revision when the workspace shows the Word layout.
+Regular DOCX imports reuse the Word renderer in Page View. The original package, current package and initial editor fingerprint live under the document ID in document state. Saving an edited package and its editable projection is atomic. Remember Draft gives those attachments the same local lifetime as their document. Archives and duplicates carry the attachment alongside the projection. An older import can attach a local original for reference.
 
 The [template model](../app/web/template-studio-model.js) stores version 1 metadata and separate immutable package resources. Personal templates explicitly saved to the library survive Remember Draft purge. Project templates and resources attached only to saved drafts use document state. LaTeX analysis preserves the original source tree and inspects declarations without running TeX. New documents can keep the example or use an explicitly marked content region. Applying a template to an existing document keeps the body and project resources and saves a recoverable prior revision. Portable mappings use a small set of design properties and show fidelity warnings in the studio.
+
+## Unified Word editing
+
+The shared Word editor projects supported imported DOCX content into ProseMirror with source identities for paragraphs and runs. The workspace save queue pairs a verified, targeted DOCX patch with its semantic HTML in the existing optimistic storage transaction. PDF Page View reads the current package and exposes no edit commands. [Editing and preservation details](UNIFIED-WORD-EDITING.md)
 
 ## AI Studio
 

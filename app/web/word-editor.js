@@ -8,6 +8,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import DOMPurify from "dompurify";
 import { readLocalImage } from "./local-images.js";
 import { setupWordNavigation, WordNavigationDecorations } from "./word-navigation.js";
+import { nativeWordExtensions } from "./word-sync.js";
 
 const get = (id) => document.getElementById(id);
 const safeAlignment = (value) => ["center", "right"].includes(value) ? value : null;
@@ -24,6 +25,16 @@ DOMPurify.addHook("uponSanitizeAttribute", (node, attribute) => {
 });
 
 export const sanitizeProjectWord = html => cleanHTML(html).innerHTML;
+
+export function mountNativeWordRun(element, text, styleNonce) {
+  const source = new Editor({
+    element, injectNonce: styleNonce, extensions: [StarterKit],
+    content: { type: "doc", content: [{ type: "paragraph", content: text ? [{ type: "text", text }] : [] }] },
+    editorProps: { attributes: { "aria-label": "Replacement text", role: "textbox" } },
+  });
+  return { value: () => source.getText({ blockSeparator: "\n" }), focus: () => source.commands.focus("end"),
+    destroy: () => source.destroy() };
+}
 
 function cleanHTML(html, allowData = true) {
   const template = document.createElement("template");
@@ -220,7 +231,7 @@ const paragraphOptions = Extension.create({
   name: "wordParagraphOptions",
   addGlobalAttributes() {
     return [{
-      types: ["paragraph"],
+      types: ["paragraph", "heading"],
       attributes: Object.fromEntries(Object.entries(paragraphValues).map(([key, values]) => [key, {
         default: null,
         parseHTML: (element) => {
@@ -486,11 +497,12 @@ const actions = {
   pageBreak: insertPageBreak,
 };
 
-export function createWordEditor({ onChange, styleNonce }) {
+export function createWordEditor({ onChange, onProtectedEdit, onSelection, styleNonce }) {
   const paper = get("word-paper");
   const style = get("word-style");
   const tableMenu = get("word-table-menu");
   const toolButtons = Array.from(document.querySelectorAll("[data-word-action]"));
+  const inlineToggles = new Set(["bold", "italic", "underline", "strike"]);
   const linkDialog = get("word-link-dialog");
   const linkURL = get("word-link-url");
   const linkError = get("word-link-error");
@@ -534,7 +546,8 @@ export function createWordEditor({ onChange, styleNonce }) {
     selectedImage = selectedNode("localImage", "localFigure");
     if (!selectedImage) return;
     const { attrs } = selectedImage.node;
-    get("word-image-width").value = attrs.width || 100;
+    get("word-image-width").value = selectedImage.node.type.name === "localImage" && attrs.nativeLook?.width && view.view.dom.clientWidth ?
+      imageWidth(attrs.nativeLook.width * 400 / 3 / view.view.dom.clientWidth) : attrs.width || 100;
     get("word-image-align").value = attrs.align || "left";
     get("word-image-caption").value = attrs.caption || "";
     get("word-image-alt").value = attrs.alt || "";
@@ -545,7 +558,64 @@ export function createWordEditor({ onChange, styleNonce }) {
 
   function refreshToolbar() {
     if (!view) return;
-    style.value = view.getAttributes("heading").level || "paragraph";
+    const { from, to, empty, $from } = view.state.selection;
+    const fonts = new Set(), sizes = new Set();
+    const styles = new Set(), alignments = new Set(), presentMarks = new Set();
+    const readBlock = node => {
+      styles.add(node.type.name === "heading" ? String(node.attrs.level) : "paragraph");
+      alignments.add(node.attrs.align || "");
+    };
+    if (empty) {
+      readBlock($from.parent);
+      const typing = view.getAttributes("wordRun");
+      fonts.add(typing.font || "");
+      sizes.add(typing.size || "");
+    } else {
+      view.state.doc.nodesBetween(from, to, node => {
+        if (node.isTextblock) readBlock(node);
+        if (!node.isText) return;
+        for (const mark of node.marks) if (inlineToggles.has(mark.type.name)) presentMarks.add(mark.type.name);
+        const typing = node.marks.find(mark => mark.type.name === "wordRun")?.attrs;
+        fonts.add(typing?.font || "");
+        sizes.add(typing?.size || "");
+      });
+    }
+    for (const [id, values, hint] of [["word-font", fonts, "Font"], ["word-font-size", sizes, "pt"]]) {
+      const field = get(id);
+      if (document.activeElement !== field) {
+        field.value = values.size === 1 ? values.values().next().value : "";
+        field.placeholder = values.size > 1 ? "Mixed" : hint;
+      }
+    }
+    style.value = styles.size > 1 ? "mixed" : styles.values().next().value ?? "paragraph";
+    const protectedText = $from.parent.attrs.nativeLock || view.state.selection.node?.type.name.startsWith("nativeWord");
+    const native = loadedSource.native;
+    let simpleTable = true;
+    if (native && view.isActive("table")) {
+      let depth = $from.depth;
+      while (depth && $from.node(depth).type.name !== "table") depth--;
+      const table = depth ? $from.node(depth) : view.state.selection.node;
+      simpleTable = depth === 1 && Boolean(table?.childCount);
+      table?.descendants(node => {
+        if (node.attrs.nativeLock || node.attrs.nativeAnchored || node.attrs.colspan > 1 || node.attrs.rowspan > 1) simpleTable = false;
+      });
+    }
+    const formatDisabled = !view.isEditable || Boolean(protectedText);
+    for (const id of ["word-font", "word-font-size", "word-style", "word-align", "word-image",
+      "word-highlight-color", "word-text-color", "word-reset-colors", "word-inspector-paragraph"]) {
+      get(id).disabled = formatDisabled || native && id === "word-reset-colors";
+    }
+    get("word-link").disabled = native || formatDisabled;
+    get("word-footnote").disabled = native || formatDisabled;
+    for (const id of ["word-cell-shade", "word-cell-clear", "word-cell-borders"]) get(id).disabled = native || formatDisabled;
+    const choice = get("word-align");
+    choice.value = alignments.size > 1 ? "mixed" : alignments.values().next().value ?? "";
+    onSelection?.(formatDisabled ? "Protected Word content" : [
+      fonts.size > 1 ? "Mixed fonts" : [...fonts][0],
+      sizes.size > 1 ? "Mixed sizes" : sizes.size === 1 && [...sizes][0] ? [...sizes][0] + " pt" : "",
+      style.selectedOptions[0]?.textContent,
+      alignments.size > 1 ? "Mixed alignments" : "",
+    ].filter(Boolean).join(" · "));
     get("word-image-properties").hidden = !selectedNode("localImage", "localFigure");
     get("word-table-context").hidden = !get("word-page-view").hidden || !view.isActive("table");
     const cell = view.getAttributes("tableCell").border || view.getAttributes("tableHeader").border;
@@ -553,9 +623,18 @@ export function createWordEditor({ onChange, styleNonce }) {
     positionImageHandle();
     for (const button of toolButtons) {
       const action = button.dataset.wordAction;
-      button.disabled = !actions[action](view.can().chain()).run();
+      const history = action === "undo" || action === "redo";
+      const unavailable = native && ["bulletList", "orderedList", "taskList", "pageBreak", "insertTable",
+        "mergeCells", "splitCell", "toggleHeaderRow", "deleteTable"].includes(action);
+      const guardedTable = native && !simpleTable && ["addRowAfter", "addColumnAfter", "deleteRow", "deleteColumn"].includes(action);
+      if (!button.dataset.commandTitle) button.dataset.commandTitle = button.title || button.getAttribute("aria-label") || button.textContent.trim();
+      button.title = unavailable ? "This command is unavailable for native DOCX." :
+        guardedTable ? "The original table structure is protected." :
+        !history && formatDisabled ? "This part of the document is protected." : button.dataset.commandTitle;
+      button.disabled = unavailable || guardedTable || !history && formatDisabled || !actions[action](view.can().chain()).run();
       if (button.hasAttribute("aria-pressed")) {
-        button.setAttribute("aria-pressed", String(view.isActive(action)));
+        const active = view.isActive(action);
+        button.setAttribute("aria-pressed", !active && presentMarks.has(action) ? "mixed" : String(active));
       }
     }
   }
@@ -572,6 +651,20 @@ export function createWordEditor({ onChange, styleNonce }) {
   }
 
   function updateImageNode(node, position, attrs) {
+    if (paper.hasAttribute("data-native-paper") && node.type.name === "localImage") {
+      const width = Math.round(attrs.width * view.view.dom.clientWidth * .75 / 100);
+      if (attrs.caption || !["left", node.attrs.align].includes(attrs.align)) {
+        onProtectedEdit?.("Add the caption as a paragraph or change the paragraph alignment in Edit.");
+        return false;
+      }
+      const nativeLook = { ...node.attrs.nativeLook, width };
+      delete nativeLook.height;
+      const before = view.state.doc;
+      view.view.dispatch(view.state.tr.setNodeMarkup(position, undefined, { ...node.attrs,
+        src: attrs.src, alt: attrs.alt, nativeLook, nativeImageWidth: width }));
+      view.commands.setNodeSelection(position);
+      return !view.state.doc.eq(before);
+    }
     const figure = { type: "localFigure", attrs };
     if (node.type.name === "localFigure") {
       view.commands.insertContentAt({ from: position, to: position + node.nodeSize }, figure);
@@ -604,7 +697,7 @@ export function createWordEditor({ onChange, styleNonce }) {
   };
   handle.onpointermove = event => {
     if (!resize) return;
-    const width = imageWidth((resize.width + event.clientX - resize.start) * 100 / view.view.dom.clientWidth);
+    const width = imageWidth((resize.width + event.clientX - resize.start) * 100 / view.view.dom.getBoundingClientRect().width);
     resize.img.style.width = `${width}%`;
     positionImageHandle();
   };
@@ -614,7 +707,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     resize = null;
     img.style.width = style;
     if (event.type === "pointerup" && view.state.doc.nodeAt(position) === node) updateImageNode(node, position, {
-      ...node.attrs, width: imageWidth((width + event.clientX - start) * 100 / view.view.dom.clientWidth), align: node.attrs.align || "left",
+      ...node.attrs, width: imageWidth((width + event.clientX - start) * 100 / view.view.dom.getBoundingClientRect().width), align: node.attrs.align || "left",
     });
     positionImageHandle();
   }
@@ -628,6 +721,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     updateImageNode(node, position, { ...node.attrs, width: imageWidth((node.attrs.width || 100) + (event.key === "ArrowRight" ? 5 : -5)), align: node.attrs.align || "left" });
   };
   canvas.addEventListener("scroll", () => { if (view && !handle.hidden) positionImageHandle(); });
+  canvas.addEventListener("word-zoom", () => { if (view && !handle.hidden) positionImageHandle(); });
   window.addEventListener("resize", () => { if (view && !handle.hidden) positionImageHandle(); });
 
   for (const [id, key] of [["word-text-color", "color"], ["word-highlight-color", "fill"]]) {
@@ -659,7 +753,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     try {
       if (chosen) attrs.src = (await readLocalImage(chosen)).uri;
       if (!dialog.open || view.state.doc.nodeAt(position) !== node) return;
-      updateImageNode(node, position, attrs);
+      if (updateImageNode(node, position, attrs) === false) return;
       dialog.close();
       view.commands.focus();
     } catch (error) {
@@ -714,8 +808,16 @@ export function createWordEditor({ onChange, styleNonce }) {
   });
   get("word-align").onchange = event => {
     const chosen = event.target.value;
-    if (chosen) updateParagraph({ align: paragraphValues.align.includes(chosen) ? chosen : null });
-    event.target.value = "";
+    if (chosen && chosen !== "mixed") updateParagraph({ align: paragraphValues.align.includes(chosen) ? chosen : null });
+    refreshToolbar();
+  };
+  get("word-font").onchange = event => {
+    const font = event.target.value;
+    if (/^[\p{L}\p{N} ._()-]{1,80}$/u.test(font)) view?.chain().focus().setMark("wordRun", { font }).run();
+  };
+  get("word-font-size").onchange = event => {
+    const size = event.target.valueAsNumber;
+    if (size >= 1 && size <= 200 && Number.isInteger(size * 2)) view?.chain().focus().setMark("wordRun", { size }).run();
   };
   function updateParagraph(overrides) {
     if (!view) return;
@@ -723,7 +825,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     const { from, to } = state.selection;
     const transaction = state.tr;
     state.doc.nodesBetween(from, to, (node, position) => {
-      if (node.type.name === "paragraph") transaction.setNodeMarkup(position, undefined, { ...node.attrs, ...overrides });
+      if (["paragraph", "heading"].includes(node.type.name)) transaction.setNodeMarkup(position, undefined, { ...node.attrs, ...overrides });
     });
     if (transaction.docChanged) view.view.dispatch(transaction);
     view.commands.focus();
@@ -750,8 +852,20 @@ export function createWordEditor({ onChange, styleNonce }) {
   });
   style.addEventListener("change", () => {
     const chain = view.chain().focus();
-    if (style.value === "paragraph") chain.setParagraph().run();
-    else chain.setHeading({ level: Number(style.value) }).run();
+    if (!paper.hasAttribute("data-native-paper")) {
+      if (style.value === "paragraph") chain.setParagraph().run();
+      else chain.setHeading({ level: Number(style.value) }).run();
+      return;
+    }
+    const { state } = view;
+    const transaction = state.tr;
+    const type = state.schema.nodes[style.value === "paragraph" ? "paragraph" : "heading"];
+    state.doc.nodesBetween(state.selection.from, state.selection.to, (node, position) => {
+      if (["paragraph", "heading"].includes(node.type.name))
+        transaction.setNodeMarkup(position, type, { ...node.attrs, level: Number(style.value) || 1 });
+    });
+    if (transaction.docChanged) view.view.dispatch(transaction);
+    view.commands.focus();
   });
   get("word-link").addEventListener("click", () => {
     linkURL.value = view.getAttributes("link").href || "";
@@ -783,14 +897,14 @@ export function createWordEditor({ onChange, styleNonce }) {
     }
   });
 
-  function load(html) {
+  function load(html, native = null) {
     const next = prepareDocument(html);
     const host = document.createElement("div");
     // A new source gets its own editing history.
     const nextView = new Editor({
       element: host,
       injectNonce: styleNonce,
-      content: next.content,
+      content: native?.doc || next.content,
       extensions: [
         StarterKit.configure({
           link: { openOnClick: false, autolink: false, isAllowedUri: allowedLink },
@@ -813,6 +927,11 @@ export function createWordEditor({ onChange, styleNonce }) {
         TaskList,
         TaskItem.configure({ nested: true }),
         WordNavigationDecorations,
+        ...nativeWordExtensions(doc => {
+          if (!native?.validate) return true;
+          try { native.validate(doc); return true; }
+          catch (error) { onProtectedEdit?.(error.message); return false; }
+        }),
         preservedNode(true, next.items),
         preservedNode(false, next.items),
       ],
@@ -858,7 +977,7 @@ export function createWordEditor({ onChange, styleNonce }) {
     paper.replaceChildren(host);
     view = nextView;
     preserved = next;
-    loadedSource = { doc: view.state.doc, html };
+    loadedSource = { doc: view.state.doc, html, native: Boolean(native) };
     previousView?.destroy();
     refreshToolbar();
     navigation.restore();
@@ -963,11 +1082,15 @@ export function createWordEditor({ onChange, styleNonce }) {
       requestAnimationFrame(() => { if (view === state.view) canvas.scrollTop = state.top; });
     },
     hasDraft: () => Boolean(view),
+    setEditable: enabled => view?.setEditable(enabled),
     hasContent: () => Boolean(view && !view.isEmpty),
     hasImages: () => Boolean(view?.view.dom.querySelector("img[src]")),
-    insertImage: (src, alt) => view?.chain().focus().insertContent({
-      type: "localImage", attrs: { src, alt },
-    }).run(),
+    insertImage(src, alt) {
+      if (!view) return false;
+      const before = view.state.doc;
+      view.chain().focus().insertContent({ type: "localImage", attrs: { src, alt } }).run();
+      return !view.state.doc.eq(before);
+    },
     focus: () => view?.commands.focus(),
   };
 }
